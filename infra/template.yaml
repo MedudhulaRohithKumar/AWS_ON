@@ -1,4 +1,4 @@
-AWSTemplateFormatVersion: '2010-09-17'
+AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
   Xenon Multi-Lambda Serverless Platform — 8 Dedicated Microservice Lambdas behind
@@ -394,6 +394,25 @@ Resources:
           Properties:
             ApiId: !Ref XenonHttpApi
             Path: /api/public/{proxy+}
+            Method: ANY
+
+  FrontendFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: xenon-frontend-fn
+      ImageUri: !Ref ImageUri
+      MemorySize: 128
+      ImageConfig:
+        Command: ["main.lambda_handler"]
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref XenonDataTable
+      Events:
+        DefaultRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref XenonHttpApi
+            Path: $default
             Method: ANY
 
 Outputs:
