@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends
-from services.s3_service import get_all_extensions
+
 from middleware.auth_middleware import get_current_user, require_admin
+from services.s3_service import get_all_activity, get_all_extensions
 
 router = APIRouter(prefix="/api/extensions", tags=["extensions"])
 
@@ -14,6 +15,17 @@ async def my_extensions(current_user: dict = Depends(get_current_user)):
         key=lambda x: x.get("requested_at", ""),
         reverse=True,
     )
+
+
+@router.get("/activity/mine")
+async def my_activity(current_user: dict = Depends(get_current_user)):
+    """Current user's personal audit activity."""
+    all_act = get_all_activity()
+    return sorted(
+        [a for a in all_act if a.get("user_id") == current_user["id"]],
+        key=lambda x: x.get("timestamp", ""),
+        reverse=True,
+    )[:50]
 
 
 @router.get("")

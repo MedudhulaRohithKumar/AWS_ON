@@ -1,0 +1,273 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   Xenon — Shared UI Foundation, 3D Sidebar & Stacked Scroller Styles
+   Exact Stitch editorial light palette (#f7f7f8 / #ffffff / #272727 / #c8153d)
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+:root {
+  --xn-primary: #272727;
+  --xn-primary-hover: #3f3f46;
+  --xn-secondary: #c8153d;
+  --xn-accent: #2563eb;
+  --xn-success: #0f7a36;
+  --xn-bg: #f7f7f8;
+  --xn-surface: #ffffff;
+  --xn-surface-container: #ededf0;
+  --xn-border: #e8e8ea;
+  --xn-border-subtle: #f0f0f2;
+  --xn-outline: #d4d4d8;
+  --xn-text: #272727;
+  --xn-text-secondary: #6d6d6d;
+  --xn-text-muted: #59595e;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  background-color: #f7f7f8;
+  color: #272727;
+  overscroll-behavior: none;
+}
+
+.font-display {
+  font-family: 'Space Grotesk', sans-serif;
+}
+
+.font-mono-tech {
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.font-pixel {
+  font-family: 'Pixelify Sans', monospace;
+}
+
+::-webkit-scrollbar {
+  display: none;
+}
+
+/* ─── 3D Perspective Left Sidebar Open / Close Transition ──────────────── */
+body.xn-has-sidebar {
+  perspective: 1400px;
+}
+
+aside#opSidebar {
+  transform-origin: left center;
+  transform-style: preserve-3d;
+  backface-visibility: hidden;
+  will-change: transform, opacity;
+  box-shadow: 2px 0 18px rgba(0, 0, 0, 0.03);
+  transition:
+    transform 0.48s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.34s ease,
+    box-shadow 0.48s ease;
+}
+
+aside#opSidebar::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: -1px;
+  width: 2px;
+  height: 100%;
+  background: linear-gradient(180deg, rgba(39, 39, 39, 0.06), rgba(39, 39, 39, 0.14), rgba(39, 39, 39, 0.04));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.38s ease;
+}
+
+.op-main-shell {
+  transition: padding-left 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (min-width: 1024px) {
+  body.sidebar-collapsed aside#opSidebar {
+    transform: perspective(1200px) rotateY(-82deg) translateX(-28px) scale(0.95);
+    opacity: 0;
+    pointer-events: none;
+    box-shadow: 28px 12px 48px rgba(0, 0, 0, 0.22);
+  }
+
+  body.sidebar-collapsed aside#opSidebar::after {
+    opacity: 1;
+  }
+
+  body.sidebar-collapsed .op-main-shell {
+    padding-left: 0 !important;
+  }
+}
+
+/* 3D Toggle Button visual spin indicator */
+#xnSidebarToggleBtn .xn-toggle-icon {
+  transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+}
+body.sidebar-collapsed #xnSidebarToggleBtn .xn-toggle-icon {
+  transform: rotate(180deg);
+}
+
+/* ─── Stacked Scroller (Landing Page) ──────────────────────────────────── */
+.xn-stack-container {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding-bottom: 36px;
+}
+
+.xn-stack-card {
+  position: sticky;
+  top: calc(74px + var(--stack-index, 0) * 18px);
+  z-index: calc(10 + var(--stack-index, 0));
+  transform-origin: center top;
+  will-change: transform, box-shadow;
+  transition:
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.28s ease,
+    border-color 0.25s ease;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.045);
+}
+
+.xn-stack-card.is-stacked {
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.08);
+}
+
+@media (max-width: 767px) {
+  .xn-stack-card {
+    top: calc(64px + var(--stack-index, 0) * 10px);
+  }
+}
+
+/* ─── Toast Container ──────────────────────────────────────────────────── */
+.op-toast-container {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 380px;
+  pointer-events: none;
+}
+
+.op-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #ffffff;
+  color: #272727;
+  border: 1px solid #e8e8ea;
+  border-radius: 10px;
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.08);
+  animation: opToastIn 0.2s ease forwards;
+}
+
+.op-toast-success { border-left: 3px solid #0f7a36; }
+.op-toast-error   { border-left: 3px solid #c8153d; }
+.op-toast-warning { border-left: 3px solid #d97706; }
+.op-toast-info    { border-left: 3px solid #2563eb; }
+
+@keyframes opToastIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes opToastOut {
+  from { opacity: 1; transform: translateY(0); }
+  to   { opacity: 0; transform: translateY(8px); }
+}
+
+/* ─── Modal & Drawer Overlays ──────────────────────────────────────────── */
+.op-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(18, 18, 22, 0.45);
+  backdrop-filter: blur(2px);
+  z-index: 2000;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.op-modal-overlay.active { display: flex; }
+
+.op-modal {
+  width: 100%;
+  max-width: 560px;
+  background: #ffffff;
+  border: 1px solid #e8e8ea;
+  border-radius: 14px;
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.14);
+  overflow: hidden;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.op-drawer-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(18, 18, 22, 0.42);
+  backdrop-filter: blur(2px);
+  z-index: 2100;
+  display: none;
+  justify-content: flex-end;
+}
+
+.op-drawer-overlay.active { display: flex; }
+
+.op-drawer {
+  width: 100%;
+  max-width: 560px;
+  height: 100%;
+  background: #ffffff;
+  border-left: 1px solid #e8e8ea;
+  box-shadow: -16px 0 40px rgba(0, 0, 0, 0.12);
+  display: flex;
+  flex-direction: column;
+}
+
+/* ─── Popovers ─────────────────────────────────────────────────────────── */
+.op-popover {
+  position: absolute;
+  background: #ffffff;
+  border: 1px solid #e8e8ea;
+  border-radius: 12px;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.1);
+  z-index: 1200;
+  display: none;
+}
+
+.op-popover.active { display: block; }
+
+/* ─── Kanban Drag-and-Drop Feedback ────────────────────────────────────── */
+.kanban-col.drag-over {
+  border-color: #272727 !important;
+  background-color: #f7f7f8 !important;
+}
+
+.kanban-card[draggable="true"] { cursor: grab; }
+.kanban-card.dragging { opacity: 0.45; }
+
+/* ─── Responsive Mobile Sidebar 3D Drawer ──────────────────────────────── */
+@media (max-width: 1023px) {
+  aside#opSidebar {
+    transform: perspective(1000px) rotateY(-65deg) translateX(-105%);
+    opacity: 0;
+    pointer-events: none;
+  }
+  aside#opSidebar.mobile-open {
+    transform: perspective(1000px) rotateY(0deg) translateX(0);
+    opacity: 1;
+    pointer-events: auto;
+    box-shadow: 24px 0 48px rgba(0, 0, 0, 0.18);
+  }
+  .op-main-shell {
+    padding-left: 0 !important;
+  }
+}

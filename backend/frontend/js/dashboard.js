@@ -1,352 +1,535 @@
-/**
- * CSR Dashboard — User View
- * Loads servers, extensions, and personal activity. Handles extend/stop modals.
- */
 import {
-  requireAuth, logout, api, showToast, showConfirm,
-  formatDate, timeUntil, statusBadge, typeBadge,
-  isAdmin, initUserDisplay, getUser,
-} from './api.js';
+  api,
+  closeModal,
+  escapeHtml,
+  getUser,
+  openModal,
+  showToast,
+  timeUntil,
+} from "./api.js";
+import { getActiveCluster, getActiveEnv, initShell } from "./shell.js";
 
-if (!requireAuth()) throw new Error('Not authenticated');
-initUserDisplay();
+let currentIncident = null;
+let currentShellServer = null;
 
-// ─── Elements ──────────────────────────────────────────────────
+await initShell({
+  activePage: "overview",
+  onEnvChange: () => loadOverview(),
+  onClusterChange: () => loadOverview(),
+});
 
-const serversGrid    = document.getElementById('serversGrid');
-const statTotal      = document.getElementById('statTotal');
-const statRunning    = document.getElementById('statRunning');
-const statMyExt      = document.getElementById('statMyExt');
-const activeExtBanner= document.getElementById('activeExtBanner');
-const activeExtList  = document.getElementById('activeExtList');
-const activityBody   = document.getElementById('activityBody');
-const extendModal    = document.getElementById('extendModal');
-const refreshBtn     = document.getElementById('refreshBtn');
-const logoutBtn      = document.getElementById('logoutBtn');
+document.querySelectorAll("[data-close-modal]").forEach((btn) => {
+  btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
+});
+document.querySelectorAll(".op-modal-overlay").forEach((ov) => {
+  ov.addEventListener("click", (e) => {
+    if (e.target === ov) ov.classList.remove("active");
+  });
+});
+document.getElementById("closeDrawerBtn")?.addEventListener("click", () => {
+  document.getElementById("overviewDrawer").classList.remove("active");
+});
+document.getElementById("overviewDrawer")?.addEventListener("click", (e) => {
+  if (e.target.id === "overviewDrawer") e.currentTarget.classList.remove("active");
+});
 
-// Extend modal elements
-let currentServerId = null;
+async function loadOverview() {
+  const cluster = getActiveCluster();
+  const env = getActiveEnv();
+  const clusterParam = cluster && cluster !== "all" ? `cluster=${encodeURIComponent(cluster)}` : "";
 
-// ─── Load everything ───────────────────────────────────────────
-
-async function loadAll() {
-  await Promise.all([loadServers(), loadActivity()]);
-}
-
-async function loadServers() {
   try {
-    const [servers, myExtensions] = await Promise.all([
-      api.get('/api/servers'),
-      api.get('/api/extensions/mine'),
+    const [summary, servers, pipelinesResp, workflowsResp, incidentsResp, metricsResp] = await Promise.all([
+      api.get(`/api/servers/summary?env_scope=${encodeURIComponent(env)}${clusterParam ? "&" + clusterParam : ""}`),
+      api.get(`/api/servers${clusterParam ? "?" + clusterParam : ""}`),
+      api.get(`/api/pipelines`),
+      api.get(`/api/workflows`),
+      api.get(`/api/ai-doctor/incidents`),
+      api.get(`/api/metrics/overview`),
     ]);
 
-    const myActiveExt = myExtensions.filter(e => e.status === 'active');
+    renderMetricsStrip(metricsResp || {});
+    renderSentinelBanner(incidentsResp?.incidents || []);
+    renderFleetGrid(servers || [], summary || {});
+    renderPipelines(pipelinesResp || {});
+    renderWorkflows(workflowsResp || {});
+  } catch (err) {
+    showToast(err.message || "Failed to load dashboard overview", "error");
+  }
+}
 
-    // Stats
-    statTotal.textContent   = servers.length;
-    statRunning.textContent = servers.filter(s => s.status === 'running' || s.status === 'available').length;
-    statMyExt.textContent   = myActiveExt.length;
+function renderMetricsStrip(m) {
+  const cw = m.cloudwatch || {};
+  const fleet = m.fleet_cost || {};
+  const ddb = m.dynamodb || {};
+  const inbuilt = m.xenon_inbuilt_cost || {};
 
-    // Active extensions banner
-    if (myActiveExt.length > 0) {
-      activeExtBanner.classList.remove('hidden');
-      activeExtList.innerHTML = myActiveExt.map(ext => `
-        <div style="display:flex;align-items:center;gap:12px;padding:8px 12px;
-                    background:var(--bg-primary);border-radius:var(--radius-sm);
-                    font-size:0.85rem;">
-          <span style="color:var(--success);">🛡</span>
-          <strong style="color:var(--text-primary);">${ext.display_name}</strong>
-          <span class="mono" style="color:var(--text-muted);">${ext.instance_id}</span>
-          <span style="color:var(--success);margin-left:auto;">${timeUntil(ext.extended_until)}</span>
-          <span style="color:var(--text-muted);font-size:0.78rem;">Until ${formatDate(ext.extended_until)}</span>
-        </div>
-      `).join('');
-    } else {
-      activeExtBanner.classList.add('hidden');
-    }
+  document.getElementById("ovCwCpu").textContent = `${cw.avg_cpu_pct ?? 28}%`;
+  document.getElementById("ovCwSpec").textContent = `${cw.total_vcpu ?? 42} vCPU · ${cw.total_ram_gb ?? 128} GB`;
+  document.getElementById("ovCwSource").textContent = `${cw.telemetry_source === "aws_cloudwatch_live" ? "AWS CloudWatch Live" : "Local Telemetry"} · ${cw.region || "ap-south-1"}`;
 
-    // Build extension map for quick lookup
-    const extMap = {};
-    myActiveExt.forEach(e => { extMap[e.instance_id] = e; });
+  document.getElementById("ovFleetSpend").textContent = `$${Math.round(fleet.monthly_actual_spend_usd || 0).toLocaleString()}/mo`;
+  document.getElementById("ovSavingsBadge").textContent = `-$${Math.round(fleet.monthly_savings_usd || 0).toLocaleString()} (${fleet.savings_pct || 42}%)`;
+  document.getElementById("ovCeSource").textContent = `${m.cost_explorer?.source === "aws_cost_explorer_live" ? "Live Cost Explorer" : "AWS ap-south-1 Rate Engine"} (6h cache)`;
 
-    // Server cards
-    if (servers.length === 0) {
-      serversGrid.innerHTML = `
-        <div class="empty-state" style="grid-column:1/-1;">
-          <div class="empty-state-icon">🖥</div>
-          <div class="empty-state-title">No servers registered</div>
-          <p class="empty-state-desc">Ask your CSR admin to add servers to the portal.</p>
-        </div>`;
-      return;
-    }
+  document.getElementById("ovDdbUsed").textContent = `${Number(ddb.used_mb ?? 0.04).toFixed(2)} MB`;
+  const barPct = Math.max(1, Math.min(100, (ddb.free_tier_pct || 0.01) * 100));
+  document.getElementById("ovDdbBar").style.width = `${barPct}%`;
 
-    serversGrid.innerHTML = servers.map(server => {
-      const ext = extMap[server.instance_id];
-      const isExtended = !!ext;
-      const isEC2 = server.type === 'EC2';
-      const isRunning = server.status === 'running' || server.status === 'available';
+  document.getElementById("ovInbuiltCost").textContent = `$${Number(inbuilt.monthly_usd ?? 1.32).toFixed(2)}`;
+  document.getElementById("ovInbuiltRoi").textContent = `${inbuilt.roi_multiple ?? 1200}x ROI across 8 Lambdas`;
+}
 
+function renderSentinelBanner(incidents) {
+  const openCritical = incidents.find((i) => i.status === "open" && i.severity === "critical")
+    || incidents.find((i) => i.status === "open");
+  const banner = document.getElementById("aiSentinelBanner");
+  const subtitle = document.getElementById("overviewSubtitle");
+  const openCount = incidents.filter((i) => i.status === "open").length;
+
+  if (openCount === 0) {
+    subtitle.innerHTML = `All clusters healthy · <span class="text-success font-medium">0 pending AI anomalies</span>`;
+  } else {
+    subtitle.innerHTML = `All clusters healthy · <span class="text-secondary font-medium">${openCount} proactive AI recommendation${openCount > 1 ? "s" : ""}</span> awaiting approval`;
+  }
+
+  if (!openCritical) {
+    banner.classList.add("hidden");
+    currentIncident = null;
+    return;
+  }
+
+  currentIncident = openCritical;
+  banner.classList.remove("hidden");
+  document.getElementById("sentinelAgo").textContent = `· ${openCritical.detected_ago || "2 mins ago"}`;
+  document.getElementById("sentinelTitle").innerHTML =
+    `${escapeHtml(openCritical.title)} on <code class="font-mono-tech text-[14px] bg-background border border-border px-1.5 py-0.5 rounded">${escapeHtml(openCritical.service)}</code>`;
+  document.getElementById("sentinelSummary").textContent = openCritical.rca_explanation || openCritical.summary;
+  const snippet = (openCritical.log_snippets && openCritical.log_snippets[0]) || {};
+  document.getElementById("sentinelLogTs").textContent = snippet.ts || "10:42:08.411";
+  document.getElementById("sentinelLogMsg").textContent = snippet.msg || openCritical.summary;
+  document.getElementById("sentinelTriageRef").textContent = `Auto-triage #${openCritical.id}`;
+  document.getElementById("applyAiBtnLabel").textContent = openCritical.short_remedy_label || "Apply Remedy";
+  document.getElementById("rawLogsLink").href = `logs.html?q=${encodeURIComponent(openCritical.service)}`;
+}
+
+function renderFleetGrid(servers, summary) {
+  const grid = document.getElementById("overviewFleetGrid");
+  document.getElementById("overviewActiveNodesBadge").textContent = `${summary.active_count ?? 0} Active · ${summary.hibernated_count ?? 0} Hibernated`;
+
+  const preferredOrder = ["uat-api-core", "dev-frontend-sandbox", "uat-worker-async"];
+  const sorted = [...servers].sort((a, b) => {
+    const ia = preferredOrder.indexOf(a.display_name);
+    const ib = preferredOrder.indexOf(b.display_name);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return 0;
+  });
+
+  const nodes = sorted.slice(0, 3);
+  const cardsHtml = nodes.map((srv) => {
+    const isRunning = srv.status === "running" || srv.status === "available" || srv.status === "pending";
+    const ttlStr = srv.active_extension?.extended_until ? timeUntil(srv.active_extension.extended_until) : "02h 00m";
+
+    if (!isRunning) {
       return `
-        <div class="server-card ${isExtended ? 'extended' : ''} fade-in" id="card-${server.id}">
-          <div class="server-card-header">
-            <div class="server-icon ${isEC2 ? 'ec2' : 'rds'}">
-              ${isEC2 ? '🖥' : '🗄'}
-            </div>
-            <div style="flex:1;min-width:0;margin-left:14px;">
-              <div class="server-name truncate" title="${server.display_name}">${server.display_name}</div>
-              <div class="server-id-badge mono">${server.instance_id}</div>
-            </div>
-            ${statusBadge(server.status)}
-          </div>
-
-          <div class="server-meta-tags">
-            ${typeBadge(server.type)}
-            <span class="badge badge-muted">📍 ${server.region}</span>
-          </div>
-
-          ${isExtended ? `
-            <div class="server-extension-banner">
-              <div style="display:flex;align-items:center;gap:6px;font-weight:600;color:var(--success);">
-                <span>🛡</span>
-                <span>Protected until ${formatDate(ext.extended_until)}</span>
+        <div class="bg-surface border border-border rounded-xl p-4 flex flex-col justify-between gap-4" data-srv-id="${escapeHtml(srv.id)}">
+          <div>
+            <div class="flex items-start justify-between mb-3">
+              <div>
+                <span class="font-mono-tech text-[10px] font-semibold uppercase text-text-muted">○ HIBERNATED</span>
+                <h3 class="font-display font-semibold text-[15px] text-text-primary mt-0.5">${escapeHtml(srv.display_name)}</h3>
+                <p class="font-mono-tech text-[11px] text-text-muted">${escapeHtml(srv.region)} · ${escapeHtml(srv.instance_class)}</p>
               </div>
-              <div style="font-size:0.78rem;color:var(--text-secondary);margin-top:3px;">
-                ⏳ ${timeUntil(ext.extended_until)}
-              </div>
+              <label class="relative inline-flex items-center cursor-pointer">
+                <input data-action="toggle-power" data-srv-id="${escapeHtml(srv.id)}" class="sr-only peer" type="checkbox" />
+                <div class="w-9 h-5 bg-border rounded-full peer peer-checked:bg-primary after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4"></div>
+              </label>
             </div>
-          ` : ''}
-
-          <div class="server-card-actions">
-            <button
-              class="btn ${isRunning ? 'btn-primary' : 'btn-success'} btn-sm"
-              style="flex: 1; justify-content: center; padding: 10px 14px;"
-              onclick="openExtend('${server.id}', '${server.display_name}', '${server.instance_id}')">
-              ${isRunning ? '⏰ Extend' : '⚡ Start & Extend'}
-            </button>
-            ${isRunning ? `
-              <button
-                class="btn btn-danger btn-sm"
-                style="justify-content: center; padding: 10px 14px;"
-                onclick="stopServer('${server.id}', '${server.display_name}')">
-                ⏹ Stop
-              </button>` : ''}
+            <div class="bg-background border border-border-subtle rounded-lg px-3 py-2 flex items-center justify-between mb-3">
+              <div>
+                <div class="font-mono-tech text-[10px] uppercase text-text-muted">Idle Stopped</div>
+                <div class="font-mono-tech text-[13px] font-semibold text-text-primary">${escapeHtml(srv.idle_ago_text || "3h 40m ago")}</div>
+              </div>
+              <span class="font-mono-tech text-[11px] font-semibold text-success">+$${Number(srv.saved_today || 14.20).toFixed(2)} saved</span>
+            </div>
+            <div class="space-y-2 font-mono-tech text-[11px] opacity-55">
+              <div><div class="flex justify-between text-text-secondary mb-1"><span>CPU</span><span>0.0%</span></div><div class="w-full bg-surface-container h-1.5 rounded-full"></div></div>
+              <div><div class="flex justify-between text-text-secondary mb-1"><span>RAM</span><span>0.0%</span></div><div class="w-full bg-surface-container h-1.5 rounded-full"></div></div>
+            </div>
           </div>
-        </div>`;
-    }).join('');
-
-  } catch (err) {
-    showToast(err.message, 'error');
-    serversGrid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><div class="empty-state-icon">⚠️</div><p class="empty-state-desc">${err.message}</p></div>`;
-  }
-}
-
-async function loadActivity() {
-  try {
-    const user = getUser();
-    const activity = await api.get('/api/extensions/mine');
-
-    // Show full activity from the admin endpoint if possible
-    let rows = [];
-    try {
-      const allActivity = await api.get('/api/activity').catch(() => null);
-      if (allActivity) {
-        rows = allActivity.filter(a => a.user_id === user?.id).slice(0, 20);
-      }
-    } catch { /* user may not have access */ }
-
-    // Fallback to extensions as activity
-    if (!rows.length) {
-      rows = activity.slice(0, 20).map(e => ({
-        action: e.status === 'active' ? 'EXTEND_INSTANCE' : e.status.toUpperCase(),
-        resource_id: e.instance_id,
-        resource_type: e.instance_type,
-        details: `Extended ${e.display_name} until ${formatDate(e.extended_until)}`,
-        timestamp: e.requested_at,
-        ip_address: '—',
-      }));
+          <div class="pt-2 border-t border-border-subtle">
+            <button type="button" data-action="wake-srv" data-srv-id="${escapeHtml(srv.id)}" class="w-full py-1.5 bg-primary hover:bg-primary-hover text-on-primary rounded-lg text-[12px] font-medium cursor-pointer">Power On (Wake Up)</button>
+          </div>
+        </div>
+      `;
     }
 
-    if (!rows.length) {
-      activityBody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:32px;color:var(--text-muted);">No activity yet</td></tr>`;
-      return;
+    return `
+      <div class="bg-surface border border-border rounded-xl p-4 flex flex-col justify-between gap-4" data-srv-id="${escapeHtml(srv.id)}">
+        <div>
+          <div class="flex items-start justify-between mb-3">
+            <div>
+              <span class="font-mono-tech text-[10px] font-semibold uppercase text-success">● RUNNING</span>
+              <h3 class="font-display font-semibold text-[15px] text-text-primary mt-0.5">${escapeHtml(srv.display_name)}</h3>
+              <p class="font-mono-tech text-[11px] text-text-muted">${escapeHtml(srv.region)} · ${escapeHtml(srv.instance_class)}</p>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer">
+              <input checked data-action="toggle-power" data-srv-id="${escapeHtml(srv.id)}" class="sr-only peer" type="checkbox" />
+              <div class="w-9 h-5 bg-border rounded-full peer peer-checked:bg-primary after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4"></div>
+            </label>
+          </div>
+          <div class="bg-background border border-border-subtle rounded-lg px-3 py-2 flex items-center justify-between mb-3">
+            <div>
+              <div class="font-mono-tech text-[10px] uppercase text-text-muted">Auto-TTL Left</div>
+              <div class="font-mono-tech text-[13px] font-semibold text-text-primary">${escapeHtml(ttlStr)}</div>
+            </div>
+            <button type="button" data-action="extend-2h" data-srv-id="${escapeHtml(srv.id)}" class="extend-btn px-2 py-1 bg-surface border border-border hover:border-primary rounded text-[11px] font-mono-tech font-medium cursor-pointer">+2h</button>
+          </div>
+          <div class="space-y-2 font-mono-tech text-[11px]">
+            <div>
+              <div class="flex justify-between text-text-secondary mb-1"><span>CPU</span><span class="text-text-primary">${Number(srv.cpu_pct)}%</span></div>
+              <div class="w-full bg-surface-container h-1.5 rounded-full"><div class="bg-primary h-full rounded-full" style="width:${Number(srv.cpu_pct)}%"></div></div>
+            </div>
+            <div>
+              <div class="flex justify-between text-text-secondary mb-1"><span>RAM</span><span class="text-text-primary">${Number(srv.ram_pct)}%</span></div>
+              <div class="w-full bg-surface-container h-1.5 rounded-full"><div class="bg-accent h-full rounded-full" style="width:${Number(srv.ram_pct)}%"></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="flex gap-2 pt-2 border-t border-border-subtle">
+          <button type="button" data-action="restart-srv" data-srv-id="${escapeHtml(srv.id)}" class="flex-1 py-1.5 bg-background hover:bg-surface-container border border-border rounded-lg text-[12px] font-medium text-text-primary cursor-pointer">Restart</button>
+          <button type="button" data-action="open-shell" data-srv-id="${escapeHtml(srv.id)}" data-srv-name="${escapeHtml(srv.display_name)}" class="px-2.5 py-1.5 bg-background hover:bg-surface-container border border-border rounded-lg text-text-secondary hover:text-text-primary cursor-pointer" title="SSM Shell">
+            <span class="material-symbols-outlined text-[15px]">terminal</span>
+          </button>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  const goalPct = summary.goal_pct ?? 88;
+  const finopsCard = `
+    <div class="bg-surface border border-border rounded-xl p-4 flex flex-col justify-between gap-4">
+      <div>
+        <div class="font-mono-tech text-[10px] uppercase tracking-wider text-text-muted mb-1">BUDGET EFFICIENCY</div>
+        <h3 class="font-display font-semibold text-[16px] text-text-primary mb-1">Auto-Sleep Target</h3>
+        <p class="text-[12.5px] text-text-secondary mb-4">Scheduled hibernation progress toward monthly FinOps goal.</p>
+        <div class="bg-background border border-border-subtle rounded-lg p-3 space-y-2">
+          <div class="flex justify-between items-center text-[12.5px]">
+            <span class="text-text-secondary">Monthly Goal</span>
+            <span class="font-mono-tech font-semibold text-text-primary">$${Number(summary.goal_usd || 2100).toLocaleString()}</span>
+          </div>
+          <div class="w-full bg-border h-2 rounded-full overflow-hidden flex">
+            <div class="bg-primary h-full" style="width: ${Math.min(82, Math.max(20, goalPct - 14))}%"></div>
+            <div class="bg-accent h-full" style="width: 14%"></div>
+          </div>
+          <div class="flex justify-between font-mono-tech text-[10.5px] text-text-muted">
+            <span>Idle Avoided: ${summary.avoided_idle_hours ?? 1836}h</span>
+            <span class="text-text-primary">${goalPct}% Reached</span>
+          </div>
+        </div>
+      </div>
+      <div class="flex items-center justify-between pt-2 border-t border-border-subtle text-[12px]">
+        <span class="text-text-secondary">Orphan Volumes Cleaned</span>
+        <span class="font-mono-tech font-semibold text-text-primary">${summary.orphan_volumes_cleaned ?? 19} items</span>
+      </div>
+    </div>
+  `;
+
+  grid.innerHTML = cardsHtml + finopsCard;
+}
+
+function renderPipelines(data) {
+  const runs = data.runs || [];
+  const summary = data.summary || {};
+  document.getElementById("overviewAvgBuild").textContent = summary.avg_build_time || "3m 48s";
+  document.getElementById("overviewSuccessRate").textContent = `${summary.success_rate_pct || 98.4}%`;
+
+  const picked = [
+    runs.find((r) => r.status === "passed") || runs[0],
+    runs.find((r) => r.status === "running") || runs[1],
+    runs.find((r) => r.status === "failed") || runs[2],
+  ].filter(Boolean);
+
+  const list = document.getElementById("overviewPipelinesList");
+  list.innerHTML = picked.map((run) => {
+    if (run.status === "running") {
+      return `
+        <div class="p-3.5 bg-background border border-border-subtle rounded-lg space-y-2">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <div class="font-mono-tech text-[12.5px] font-medium text-text-primary">${escapeHtml(run.name)} <span class="text-text-muted">#${run.run_number}</span></div>
+              <div class="text-[12px] text-text-secondary mt-0.5"><span class="text-accent font-medium">${escapeHtml(run.eta_text)}</span></div>
+            </div>
+            <button type="button" data-action="stream-logs" data-run-id="${escapeHtml(run.id)}" class="px-3 py-1 bg-surface border border-border hover:bg-surface-container rounded-md text-[12px] font-medium text-text-primary cursor-pointer">Stream Logs</button>
+          </div>
+          <div class="w-full bg-border h-1.5 rounded-full overflow-hidden">
+            <div class="bg-primary h-full rounded-full" style="width: ${Number(run.progress_pct || 72)}%"></div>
+          </div>
+        </div>
+      `;
     }
+    if (run.status === "failed") {
+      return `
+        <div class="p-3.5 bg-background border border-border-subtle rounded-lg flex items-center justify-between gap-3">
+          <div>
+            <div class="font-mono-tech text-[12.5px] font-medium text-text-primary">${escapeHtml(run.name)} <span class="text-text-muted">#${run.run_number}</span></div>
+            <div class="text-[12px] text-text-secondary mt-0.5"><span class="text-secondary font-medium">${escapeHtml(run.sentinel_status || "Health check unstable")}</span></div>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button type="button" data-action="approve-run" data-run-id="${escapeHtml(run.id)}" class="px-2.5 py-1 bg-primary text-on-primary rounded-md text-[12px] font-medium cursor-pointer">Approve</button>
+            <button type="button" data-action="rollback-run" data-run-id="${escapeHtml(run.id)}" class="px-2.5 py-1 bg-surface border border-border rounded-md text-[12px] font-medium text-text-secondary cursor-pointer">Rollback</button>
+          </div>
+        </div>
+      `;
+    }
+    return `
+      <div class="p-3.5 bg-background border border-border-subtle rounded-lg flex items-center justify-between gap-3">
+        <div>
+          <div class="font-mono-tech text-[12.5px] font-medium text-text-primary">${escapeHtml(run.name)} <span class="text-text-muted">#${run.run_number}</span></div>
+          <div class="text-[12px] text-text-secondary mt-0.5"><span class="text-success font-medium">${escapeHtml(run.eta_text || "Passed")}</span> · Commit <code class="font-mono-tech">${escapeHtml(run.commit_sha)}</code></div>
+        </div>
+        <button type="button" data-action="view-artifacts" data-run-id="${escapeHtml(run.id)}" class="px-3 py-1 bg-surface border border-border hover:bg-surface-container rounded-md text-[12px] font-medium text-text-primary cursor-pointer">Artifacts</button>
+      </div>
+    `;
+  }).join("");
+}
 
-    const actionColors = {
-      LOGIN: 'badge-info', LOGOUT: 'badge-muted',
-      EXTEND_INSTANCE: 'badge-success', STOP_INSTANCE: 'badge-danger',
-      FAILED_LOGIN: 'badge-danger',
-    };
+function renderWorkflows(data) {
+  const sprint = data.sprint || {};
+  const issues = data.issues || [];
+  document.getElementById("overviewSprintBadge").textContent = sprint.name || "Sprint 24-B";
 
-    activityBody.innerHTML = rows.map(a => `
-      <tr>
-        <td><span class="badge ${actionColors[a.action] || 'badge-muted'}" style="font-size:0.7rem;">${a.action}</span></td>
-        <td class="mono" style="font-size:0.8rem;">${a.resource_id || '—'}</td>
-        <td style="font-size:0.82rem;color:var(--text-secondary);">${a.details || '—'}</td>
-        <td style="font-size:0.82rem;white-space:nowrap;">${formatDate(a.timestamp)}</td>
-        <td class="mono" style="font-size:0.78rem;color:var(--text-muted);">${a.ip_address || '—'}</td>
-      </tr>`).join('');
+  const picked = [
+    issues.find((i) => i.key === "OPS-318") || issues[0],
+    issues.find((i) => i.key === "OPS-324") || issues[1],
+    issues.find((i) => i.assignee === "Unassigned") || issues[2],
+  ].filter(Boolean);
 
+  const list = document.getElementById("overviewIssuesList");
+  list.innerHTML = picked.map((iss) => {
+    const isHigh = iss.priority.includes("HIGH");
+    const isUnassigned = !iss.assignee || iss.assignee === "Unassigned";
+    const statusLabel = iss.status === "uat" ? "In Review" : iss.status === "in_dev" ? "In Progress" : iss.status === "done" ? "Done" : "To Do";
+
+    return `
+      <div class="p-3.5 bg-background border border-border-subtle rounded-lg space-y-2">
+        <div class="flex items-center justify-between font-mono-tech text-[11px]">
+          <span class="font-semibold ${isHigh ? "text-secondary" : isUnassigned ? "text-text-muted" : "text-text-primary"}">${escapeHtml(iss.key)} · ${escapeHtml(iss.priority.replace(/^P\d\s+/, ""))}</span>
+          <span class="text-text-secondary">${escapeHtml(statusLabel)}</span>
+        </div>
+        <div class="text-[13px] font-medium text-text-primary">${escapeHtml(iss.title)}</div>
+        <div class="flex items-center justify-between text-[11.5px] text-text-secondary">
+          <span>${escapeHtml(iss.assignee)}</span>
+          ${isUnassigned
+            ? `<button type="button" data-action="claim-issue" data-issue-id="${escapeHtml(iss.id)}" class="text-text-primary font-medium hover:underline cursor-pointer">Claim →</button>`
+            : `<code class="font-mono-tech text-text-primary">${escapeHtml(iss.branch)}</code>`}
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+document.getElementById("overviewFleetGrid").addEventListener("change", async (e) => {
+  const toggle = e.target.closest("[data-action='toggle-power']");
+  if (!toggle) return;
+  const srvId = toggle.dataset.srvId;
+  try {
+    if (toggle.checked) {
+      await api.post(`/api/servers/${srvId}/start`, {});
+      showToast("Node powered on (+2h TTL)", "success");
+    } else {
+      await api.post(`/api/servers/${srvId}/stop`, {});
+      showToast("Node hibernated cleanly", "info");
+    }
+    await loadOverview();
   } catch (err) {
-    activityBody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted);">${err.message}</td></tr>`;
+    showToast(err.message, "error");
+    await loadOverview();
   }
-}
+});
 
-// ─── Extend Modal ──────────────────────────────────────────────
-
-window.openExtend = function(serverId, name, instanceId) {
-  currentServerId = serverId;
-  document.getElementById('extendServerName').textContent = name;
-  document.getElementById('extendServerId').textContent  = instanceId;
-  document.getElementById('extendError').style.display = 'none';
-  document.getElementById('extendPreview').style.display = 'none';
-
-  // Default: today at 9 PM IST
-  const now = new Date();
-  const todayIST = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
-  todayIST.setHours(21, 0, 0, 0);
-
-  const yyyy = todayIST.getFullYear();
-  const mm   = String(todayIST.getMonth() + 1).padStart(2, '0');
-  const dd   = String(todayIST.getDate()).padStart(2, '0');
-  document.getElementById('extendDate').value = `${yyyy}-${mm}-${dd}`;
-  document.getElementById('extendTime').value = '21:00';
-
-  updatePreview();
-  extendModal.classList.add('active');
-};
-
-function updatePreview() {
-  const date = document.getElementById('extendDate').value;
-  const time = document.getElementById('extendTime').value;
-  const preview = document.getElementById('extendPreview');
-  if (!date || !time) return;
-
-  // Interpret as IST (UTC+5:30)
-  const [y, mo, d]  = date.split('-').map(Number);
-  const [h, min]    = time.split(':').map(Number);
-  const istDate = new Date(Date.UTC(y, mo - 1, d, h - 5, min - 30));
-  const utcStr = istDate.toISOString().replace('.000Z', 'Z');
-
-  const diff = istDate - Date.now();
-  if (diff <= 0) {
-    preview.style.display = 'block';
-    preview.className = 'docs-callout warning';
-    preview.innerHTML = '⚠️ Selected time is in the past. Please choose a future time.';
-    return;
-  }
-
-  const hh = Math.floor(diff / 3600000);
-  const mm2 = Math.floor((diff % 3600000) / 60000);
-  preview.style.display = 'block';
-  preview.className = 'docs-callout';
-  preview.innerHTML = `
-    ⚡ Server will run for <strong>${hh}h ${mm2}m</strong> from now.<br/>
-    <span style="font-size:0.78rem;opacity:0.8;">UTC: ${utcStr}</span>`;
-}
-
-document.getElementById('extendDate').addEventListener('change', updatePreview);
-document.getElementById('extendTime').addEventListener('change', updatePreview);
-
-document.getElementById('closeExtendModal').addEventListener('click', () => extendModal.classList.remove('active'));
-document.getElementById('cancelExtendBtn').addEventListener('click', () => extendModal.classList.remove('active'));
-extendModal.addEventListener('click', e => { if (e.target === extendModal) extendModal.classList.remove('active'); });
-
-document.getElementById('confirmExtendBtn').addEventListener('click', async () => {
-  const date = document.getElementById('extendDate').value;
-  const time = document.getElementById('extendTime').value;
-  const errEl = document.getElementById('extendError');
-  const btnText = document.getElementById('extendBtnText');
-  const spinner = document.getElementById('extendSpinner');
-  const confirmBtn = document.getElementById('confirmExtendBtn');
-
-  errEl.style.display = 'none';
-  if (!date || !time) { errEl.textContent = 'Please select a date and time.'; errEl.style.display = 'block'; return; }
-
-  // Convert IST → UTC
-  const [y, mo, d] = date.split('-').map(Number);
-  const [h, min]   = time.split(':').map(Number);
-  const istDate = new Date(Date.UTC(y, mo - 1, d, h - 5, min - 30));
-
-  if (istDate <= new Date()) {
-    errEl.textContent = 'Please choose a future time.';
-    errEl.style.display = 'block';
-    return;
-  }
-
-  confirmBtn.disabled = true;
-  btnText.textContent = 'Processing…';
-  spinner.classList.remove('hidden');
+document.getElementById("overviewFleetGrid").addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-action]");
+  if (!btn) return;
+  const action = btn.dataset.action;
+  const srvId = btn.dataset.srvId;
 
   try {
-    await api.post(`/api/servers/${currentServerId}/extend`, {
-      extended_until: istDate.toISOString(),
+    if (action === "extend-2h") {
+      const res = await api.post(`/api/servers/${srvId}/extend`, { hours: 2, reason: "Dashboard +2h quick extend" });
+      showToast(res.message || "Extended by +2h", "success");
+      await loadOverview();
+    } else if (action === "wake-srv") {
+      await api.post(`/api/servers/${srvId}/start`, {});
+      showToast("Node woken up (+2h TTL)", "success");
+      await loadOverview();
+    } else if (action === "restart-srv") {
+      const res = await api.post(`/api/servers/${srvId}/restart`, {});
+      showToast(res.message || "Restart triggered", "info");
+    } else if (action === "open-shell") {
+      currentShellServer = { id: srvId, name: btn.dataset.srvName };
+      document.getElementById("shellTitle").textContent = `SSM Shell · ${currentShellServer.name}`;
+      document.getElementById("shellOutput").textContent = `Connected to ${currentShellServer.name} via Xenon SSM.\nType 'help' or run 'uptime', 'free -m', 'redis-cli info'.\n\n`;
+      openModal("shellModal");
+      document.getElementById("shellInput").focus();
+    }
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+});
+
+document.getElementById("overviewPipelinesList").addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-action]");
+  if (!btn) return;
+  const { action, runId } = btn.dataset;
+  try {
+    if (action === "approve-run") {
+      await api.post(`/api/pipelines/${runId}/approve`, {});
+      showToast("Pipeline approved & canary resumed", "success");
+      await loadOverview();
+    } else if (action === "rollback-run") {
+      await api.post(`/api/pipelines/${runId}/rollback`, {});
+      showToast("Canary rolled back safely", "warning");
+      await loadOverview();
+    } else if (action === "stream-logs") {
+      const res = await api.get(`/api/pipelines/${runId}/logs`);
+      document.getElementById("drawerKicker").textContent = `PIPELINE #${res.run_number}`;
+      document.getElementById("drawerTitle").textContent = `Stream Logs · ${res.name}`;
+      document.getElementById("drawerBody").innerHTML = `
+        <div class="bg-primary text-white/90 rounded-xl p-4 font-mono-tech text-[12px] space-y-1.5 leading-relaxed">
+          ${(res.logs || []).map((l) => `<div>${escapeHtml(l)}</div>`).join("")}
+        </div>
+      `;
+      document.getElementById("overviewDrawer").classList.add("active");
+    } else if (action === "view-artifacts") {
+      const res = await api.get(`/api/pipelines/${runId}/artifacts`);
+      document.getElementById("drawerKicker").textContent = `PIPELINE #${res.run_number}`;
+      document.getElementById("drawerTitle").textContent = `Artifacts · ${res.name}`;
+      document.getElementById("drawerBody").innerHTML = (res.artifacts || []).length
+        ? res.artifacts.map((a) => `
+          <div class="p-3.5 bg-background border border-border rounded-lg flex items-center justify-between">
+            <div>
+              <div class="font-mono-tech text-[12.5px] font-medium text-text-primary">${escapeHtml(a.name)}</div>
+              <div class="font-mono-tech text-[11px] text-text-muted mt-0.5">${escapeHtml(a.digest)}</div>
+            </div>
+            <span class="font-mono-tech text-[11.5px] text-text-secondary">${escapeHtml(a.size)}</span>
+          </div>
+        `).join("")
+        : '<div class="text-[13px] text-text-muted">No build artifacts attached.</div>';
+      document.getElementById("overviewDrawer").classList.add("active");
+    }
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+});
+
+document.getElementById("overviewIssuesList").addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-action='claim-issue']");
+  if (!btn) return;
+  const user = getUser();
+  try {
+    await api.patch(`/api/workflows/issues/${btn.dataset.issueId}`, {
+      assignee: user?.display_name || user?.username || "Rohith Kumar",
     });
-    extendModal.classList.remove('active');
-    showToast(`Server extended until ${date} ${time} IST ✅`, 'success');
-    await loadAll();
+    showToast("Sprint issue assigned to you", "success");
+    await loadOverview();
   } catch (err) {
-    errEl.textContent = err.message;
-    errEl.style.display = 'block';
-  } finally {
-    confirmBtn.disabled = false;
-    btnText.textContent = '⚡ Extend Now';
-    spinner.classList.add('hidden');
+    showToast(err.message, "error");
   }
 });
 
-// ─── Stop Server ───────────────────────────────────────────────
-
-window.stopServer = async function(serverId, name) {
-  const confirmed = await showConfirm({
-    title: 'Stop Instance',
-    message: `Are you sure you want to stop "${name}" now? This will immediately remove CSR protection and stop the instance.`,
-    confirmText: 'Stop Instance',
-    type: 'danger',
-    icon: '⏹'
-  });
-  if (!confirmed) return;
+document.getElementById("quick-extend-all").addEventListener("click", async () => {
   try {
-    await api.post(`/api/servers/${serverId}/stop`);
-    showToast(`${name} stopped successfully`, 'success');
-    await loadAll();
+    const res = await api.post("/api/servers/bulk/extend", { hours: 2 });
+    showToast(res.message || "Extended all active nodes by +2h", "success");
+    await loadOverview();
   } catch (err) {
-    showToast(err.message, 'error');
+    showToast(err.message, "error");
   }
-};
-
-// ─── Buttons ───────────────────────────────────────────────────
-
-refreshBtn.addEventListener('click', async () => {
-  refreshBtn.disabled = true;
-  refreshBtn.textContent = '⏳ Refreshing…';
-  await loadAll();
-  refreshBtn.disabled = false;
-  refreshBtn.textContent = '🔄 Refresh';
 });
 
-logoutBtn.addEventListener('click', async () => {
-  const confirmed = await showConfirm({
-    title: 'Sign Out',
-    message: 'Are you sure you want to sign out of CSR?',
-    confirmText: 'Sign Out',
-    cancelText: 'Stay Logged In',
-    type: 'danger',
-    icon: '🚪'
-  });
-  if (confirmed) logout();
+document.getElementById("apply-ai-btn").addEventListener("click", async () => {
+  if (!currentIncident) return;
+  try {
+    await api.post(`/api/ai-doctor/incidents/${currentIncident.id}/remediate`, {});
+    showToast(`Applied AI remedy for #${currentIncident.id}`, "success");
+    await loadOverview();
+  } catch (err) {
+    showToast(err.message, "error");
+  }
 });
 
-// Admin redirect
-if (isAdmin()) {
-  const adminLink = document.createElement('a');
-  adminLink.href = 'admin.html';
-  adminLink.className = 'sidebar-item';
-  adminLink.innerHTML = `<svg class="item-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>Admin Panel`;
-  document.querySelector('.sidebar-nav').appendChild(adminLink);
-}
+document.getElementById("dismiss-alert-btn").addEventListener("click", async () => {
+  if (!currentIncident) return;
+  try {
+    await api.post(`/api/ai-doctor/incidents/${currentIncident.id}/dismiss`, {});
+    showToast("Anomaly alert dismissed", "info");
+    await loadOverview();
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+});
 
-// ─── Init ──────────────────────────────────────────────────────
+document.getElementById("openNewEnvBtn").addEventListener("click", () => openModal("newEnvModal"));
+document.getElementById("newEnvForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await api.post("/api/servers", {
+      display_name: document.getElementById("newEnvName").value.trim(),
+      instance_id: document.getElementById("newEnvId").value.trim(),
+      type: document.getElementById("newEnvType").value,
+      environment: document.getElementById("newEnvTier").value,
+      region: document.getElementById("newEnvRegion").value.trim(),
+      branch: document.getElementById("newEnvBranch").value.trim(),
+      squad: document.getElementById("newEnvSquad").value.trim(),
+    });
+    closeModal("newEnvModal");
+    showToast("New ephemeral environment launched (+2h TTL)", "success");
+    e.target.reset();
+    await loadOverview();
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+});
 
-loadAll();
-// Auto-refresh every 60 seconds
-setInterval(loadAll, 60000);
+document.getElementById("openNewIssueBtn").addEventListener("click", () => openModal("newIssueModal"));
+document.getElementById("newIssueForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const res = await api.post("/api/workflows/issues", {
+      title: document.getElementById("newIssueTitle").value.trim(),
+      epic: document.getElementById("newIssueEpic").value,
+      priority: document.getElementById("newIssuePriority").value,
+      branch: document.getElementById("newIssueBranch").value.trim(),
+      points: Number(document.getElementById("newIssuePoints").value || 3),
+    });
+    closeModal("newIssueModal");
+    showToast(`Created ${res.key} in Sprint 24-B`, "success");
+    e.target.reset();
+    await loadOverview();
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+});
+
+document.getElementById("shellForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!currentShellServer) return;
+  const input = document.getElementById("shellInput");
+  const out = document.getElementById("shellOutput");
+  const cmd = input.value.trim();
+  if (!cmd) return;
+  input.value = "";
+  out.textContent += `$ ${cmd}\n`;
+  try {
+    const res = await api.post(`/api/servers/${currentShellServer.id}/shell`, { command: cmd });
+    out.textContent += `${res.output}\n\n`;
+  } catch (err) {
+    out.textContent += `error: ${err.message}\n\n`;
+  }
+  out.scrollTop = out.scrollHeight;
+});
+
+loadOverview();

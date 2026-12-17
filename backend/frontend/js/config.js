@@ -1,14 +1,14 @@
 /**
- * CSR Frontend Configuration
- * Update API_BASE_URL after deploying the Lambda + API Gateway.
- * For local development: set to http://localhost:8000
+ * Xenon Frontend Configuration
+ * Leave API_BASE_URL empty when served via unified FastAPI or set to API Gateway HTTP API URL.
  */
-window.CSR_CONFIG = {
-  // Your API Gateway URL — no trailing slash
-  // Example: "https://abc123.execute-api.ap-south-1.amazonaws.com"
+window.XENON_CONFIG = {
   API_BASE_URL: "",
-
-  APP_NAME: "CSR",
-  APP_FULL_NAME: "Cloud Server Resurrector",
+  APP_NAME: "xenon",
+  APP_FULL_NAME: "Xenon — Infra, CI/CD, Owner Control & AI Log Doctor",
   DEFAULT_REGION: "ap-south-1",
+  INACTIVITY_MINUTES: 20,
 };
+
+window.OPSPULSE_CONFIG = window.XENON_CONFIG;
+window.CSR_CONFIG = window.XENON_CONFIG;

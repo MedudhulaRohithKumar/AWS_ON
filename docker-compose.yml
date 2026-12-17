@@ -1,23 +1,27 @@
 version: '3.8'
 
 services:
-  csr-backend:
-    build: 
+  xenon-backend:
+    build:
       context: ./backend
       dockerfile: Dockerfile
-    # Override the default Lambda entrypoint to run uvicorn locally
+    # Override the default Lambda entrypoint to run the full FastAPI app locally
     entrypoint: ["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
     ports:
       - "8000:8000"
     environment:
-      # These variables must match what your Lambda function expects
-      - S3_BUCKET_NAME=${S3_BUCKET_NAME:-instance-rds-extend-local}
+      - STORAGE_MODE=${STORAGE_MODE:-local}
+      - ENABLE_DEMO_MODE=${ENABLE_DEMO_MODE:-true}
+      - SEED_DEMO_DATA=${SEED_DEMO_DATA:-true}
+      - LOCAL_DATA_DIR=/var/task/.xenon_data
       - AWS_REGION=${AWS_REGION:-ap-south-1}
-      - JWT_SECRET=${JWT_SECRET:-local_secret_key_for_testing}
-      - AWS_PROFILE=${AWS_PROFILE:-default}
+      - JWT_SECRET=${JWT_SECRET:-xenon-local-dev-secret-change-in-prod-32c}
       - ALLOWED_ORIGINS=*
+      - S3_BUCKET_NAME=${S3_BUCKET_NAME:-instance-rds-extend-local}
+      - AWS_PROFILE=${AWS_PROFILE:-default}
     volumes:
-      # Mount AWS credentials so the local Docker container can make boto3 calls
+      - xenon_local_data:/var/task/.xenon_data
       - ~/.aws:/root/.aws:ro
-      # (Optional) Mount local code for live reload:
-      # - ./backend:/var/task
+
+volumes:
+  xenon_local_data:

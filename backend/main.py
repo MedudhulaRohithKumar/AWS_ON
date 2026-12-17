@@ -1,56 +1,70 @@
 """
-CSR — Cloud Server Resurrector
-FastAPI backend deployed as AWS Lambda (Python 3.13) via Mangum.
+Xenon — Infra, CI/CD, Owner Portal & AI Log Doctor
+Unified local dev server (`uvicorn main:app`) & multi-purpose Lambda handler.
 
-The lambda_handler serves dual purpose:
-  1. API Gateway / Function URL HTTP requests → handled by Mangum (FastAPI)
-  2. EventBridge Scheduler callbacks          → handled by handle_scheduler_event()
-     (one-time schedule fires at extension deadline, stops instance, cleans up)
+Architecture:
+  - Production deploys as 8 separate AWS Lambda microservices (`backend/lambdas/*`)
+    behind HTTP API Gateway sharing AWS DynamoDB (`XenonData`, 25 GB Free Tier).
+  - Local dev mounts all 11 domain routers + static frontend in one process.
 """
+
+from __future__ import annotations
 
 import logging
 import os
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
-from mangum import Mangum
+from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 
-from routers import auth, servers, extensions, admin
+try:
+    from mangum import Mangum  # type: ignore
+except ImportError:
+    Mangum = None
+
+from lambdas.factory import attach_sliding_refresh_middleware
 from middleware.security_middleware import SecurityHeadersMiddleware
+from models.schemas import LegacyActionRequest
+from routers import (
+    admin,
+    ai_doctor,
+    auth,
+    extensions,
+    logs,
+    metrics,
+    owner,
+    pipelines,
+    servers,
+    settings,
+    workflows,
+)
 from services.auth_service import JWT_SECRET
+from services.dynamo_service import maybe_rotate_logs
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
-# Security check on startup
-if JWT_SECRET == "change-this-before-deploying-csr":
-    logger.warning("⚠️  SECURITY WARNING: Using default JWT_SECRET. Please configure a strong random JWT_SECRET in production!")
+if JWT_SECRET.startswith("change-this"):
+    logger.warning("⚠️ Using default JWT_SECRET. Configure a strong JWT_SECRET in production!")
 
-# In production, disable interactive docs by default to avoid schema reconnaissance
 enable_docs = os.environ.get("ENABLE_DOCS", "false").lower() in ("true", "1", "yes")
 
-# ─── FastAPI App ────────────────────────────────────────────────────────────
-
 app = FastAPI(
-    title="CSR — Cloud Server Resurrector",
-    description="Secure UAT Instance Control Portal for the CSR project.",
-    version="1.0.0",
+    title="Xenon — Infra, CI/CD & AI Log Doctor",
+    description="Infrastructure orchestration, UAT/Dev servers, Jenkins CI/CD, Owner Portal, Dynamic AWS Metrics & AI Log Doctor.",
+    version="3.0.0",
     docs_url="/api/docs" if enable_docs else None,
     redoc_url="/api/redoc" if enable_docs else None,
     openapi_url="/api/openapi.json" if enable_docs else None,
 )
 
-# ─── Security & CORS Middleware ─────────────────────────────────────────────
-
-# 1. Content-Security-Policy & Header Hardening Middleware
+attach_sliding_refresh_middleware(app)
 app.add_middleware(SecurityHeadersMiddleware)
 
-# 2. CORS configuration (properly validates origins & credentials)
 raw_origins = os.environ.get("ALLOWED_ORIGINS", "*").strip()
 if raw_origins == "*":
     allowed_origins = ["*"]
-    allow_credentials = False  # Wildcard origins MUST NOT allow credentials per CORS spec
+    allow_credentials = False
 else:
     allowed_origins = [o.strip() for o in raw_origins.split(",") if o.strip()]
     allow_credentials = True
@@ -59,11 +73,11 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
     allow_credentials=allow_credentials,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "X-Requested-With"],
+    expose_headers=["X-Refreshed-Token", "X-Auth-Reason"],
 )
 
-# ─── Global Error Handler (Prevents Internal Stack Trace Exposure) ───────────
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
@@ -73,90 +87,81 @@ async def global_exception_handler(request: Request, exc: Exception):
         content={"detail": "An internal server error occurred. Please contact the administrator."},
     )
 
-# ─── Routers ─────────────────────────────────────────────────────────────────
+
+# ─── Unified Router Mounts (11 Routers across 8 Service Domains) ─────────────
 
 app.include_router(auth.router)
+app.include_router(owner.router)
 app.include_router(servers.router)
 app.include_router(extensions.router)
 app.include_router(admin.router)
+app.include_router(pipelines.router)
+app.include_router(workflows.router)
+app.include_router(ai_doctor.router)
+app.include_router(logs.router)
+app.include_router(metrics.router)
+app.include_router(settings.router)
+
+
+@app.post("/api/jenkins-action")
+async def legacy_jenkins_action(body: LegacyActionRequest, request: Request):
+    return await pipelines.jenkins_action_dispatch(body, request)
 
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "service": "CSR", "version": "1.0.0"}
+    return {
+        "status": "ok",
+        "service": "Xenon",
+        "version": "3.0.0",
+        "microservices": 8,
+    }
 
 
-# ─── Static Frontend Serving ─────────────────────────────────────────────────
+def _read_favicon_svg() -> str:
+    svg_path = os.path.join(os.path.dirname(__file__), "frontend", "favicon.svg")
+    if os.path.exists(svg_path):
+        with open(svg_path, "r", encoding="utf-8") as fh:
+            return fh.read()
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+        '<rect width="24" height="24" rx="6" fill="#272727"/>'
+        '<g stroke="#ffffff" stroke-width="1.9" stroke-linecap="round">'
+        '<path d="M6.8 6.8L10.3 10.3M17.2 6.8L13.7 10.3M6.8 17.2L10.3 13.7M17.2 17.2L13.7 13.7"/>'
+        '<circle cx="5.8" cy="5.8" r="1.8" fill="#272727"/>'
+        '<circle cx="18.2" cy="5.8" r="1.8" fill="#272727"/>'
+        '<circle cx="5.8" cy="18.2" r="1.8" fill="#272727"/>'
+        '<circle cx="18.2" cy="18.2" r="1.8" fill="#272727"/>'
+        '</g><circle cx="12" cy="12" r="2.3" fill="#c8153d"/></svg>'
+    )
+
+
+@app.api_route("/favicon.ico", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/favicon.svg", methods=["GET", "HEAD"], include_in_schema=False)
+async def favicon():
+    return Response(
+        content=_read_favicon_svg(),
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
 
 frontend_dir = os.path.join(os.path.dirname(__file__), "frontend")
 if os.path.exists(frontend_dir):
     app.mount("/", StaticFiles(directory=frontend_dir, html=True), name="frontend")
 
 
-# ─── Mangum Adapter (API Gateway / Function URL → FastAPI) ───────────────────
-
-mangum_handler = Mangum(app, lifespan="off")
+mangum_handler = Mangum(app, lifespan="off") if Mangum is not None else None
 
 
-# ─── EventBridge Scheduler Callback Handler ─────────────────────────────────
+from services.scheduler_service import handle_scheduler_event
 
-def handle_scheduler_event(event: dict, context) -> dict:
-    """
-    Called when EventBridge Scheduler fires the one-time expiry schedule.
-    Stops the instance and cleans up the extension record.
-    """
-    from datetime import datetime, timezone
-    from services.s3_service import get_active_extension_for_instance, update_extension
-    from services.aws_service import (
-        stop_ec2, remove_protection_tag_ec2,
-        stop_rds, remove_protection_tag_rds,
-    )
-
-    extension_id = event.get("extension_id")
-    instance_id = event.get("instance_id")
-
-    logger.info(
-        "Scheduler event: action=%s extension_id=%s instance_id=%s",
-        event.get("action"), extension_id, instance_id,
-    )
-
-    if event.get("action") != "expire_extension" or not extension_id or not instance_id:
-        logger.warning("Unknown or incomplete scheduler event: %s", event)
-        return {"statusCode": 400, "body": "Unknown action"}
-
-    extension = get_active_extension_for_instance(instance_id)
-    if not extension or extension["id"] != extension_id:
-        logger.info("Extension %s already handled or not found. Skipping.", extension_id)
-        return {"statusCode": 200, "body": "Already handled"}
-
-    instance_type = extension.get("instance_type", "EC2")
-
-    if instance_type == "EC2":
-        stop_ec2(instance_id)
-        remove_protection_tag_ec2(instance_id)
-    else:
-        stop_rds(instance_id)
-        remove_protection_tag_rds(instance_id)
-
-    update_extension(extension_id, {
-        "status": "expired",
-        "expired_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-    })
-
-    logger.info("Extension %s expired. Instance %s stopped.", extension_id, instance_id)
-    return {"statusCode": 200, "body": "Extension expired and instance stopped"}
-
-
-# ─── Main Lambda Handler ─────────────────────────────────────────────────────
 
 def lambda_handler(event, context):
-    """
-    Entry point for AWS Lambda.
-    Routes between API Gateway/Function URL events (FastAPI) and Scheduler callbacks.
-    """
-    # Detect EventBridge Scheduler callback by custom 'source' field
-    if isinstance(event, dict) and event.get("source") == "csr-scheduler":
+    if isinstance(event, dict) and (
+        event.get("source") in ("csr-scheduler", "xenon-scheduler") or event.get("action") == "rotate_logs"
+    ):
         return handle_scheduler_event(event, context)
-
-    # Otherwise, process via Mangum ASGI adapter
+    if mangum_handler is None:
+        raise RuntimeError("mangum package is required to invoke lambda_handler")
     return mangum_handler(event, context)

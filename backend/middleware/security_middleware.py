@@ -1,6 +1,6 @@
 """
-CSR Security Middleware
-=======================
+OpsPulse / CSR Security Middleware
+==================================
 Applies enterprise security headers, enforces Content Security Policy (CSP),
 strips server fingerprinting headers, prevents clickjacking and MIME-sniffing,
 and enforces request payload size limits.
@@ -8,6 +8,7 @@ and enforces request payload size limits.
 
 import json
 import logging
+import os
 from typing import Set
 
 logger = logging.getLogger(__name__)
@@ -25,19 +26,17 @@ SENSITIVE_HEADERS: Set[bytes] = {
 # Maximum request payload size (5 MB)
 MAX_CONTENT_LENGTH = 5 * 1024 * 1024
 
-# Enterprise-grade Content Security Policy
-CSP_POLICY = (
+# Enterprise-grade Content Security Policy compatible with Tailwind Play CDN & Google Fonts
+BASE_CSP_PREFIX = (
     "default-src 'self'; "
-    "script-src 'self' 'unsafe-inline'; "
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com; "
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
     "font-src 'self' https://fonts.gstatic.com data:; "
     "img-src 'self' data: https:; "
-    "connect-src 'self' https:; "
-    "frame-ancestors 'none'; "
+    "connect-src 'self' https: http://localhost:* http://127.0.0.1:*; "
     "object-src 'none'; "
     "base-uri 'self'; "
-    "form-action 'self'; "
-    "upgrade-insecure-requests"
+    "form-action 'self'"
 )
 
 # Granular Permissions Policy to disable unneeded browser hardware and tracking features
@@ -65,11 +64,18 @@ PERMISSIONS_POLICY = (
 )
 
 
+def _is_https_request(scope: dict, headers_dict: dict) -> bool:
+    if scope.get("scheme") == "https":
+        return True
+    proto = headers_dict.get(b"x-forwarded-proto", b"").lower()
+    return proto == b"https"
+
+
 class SecurityHeadersMiddleware:
     """
     Pure ASGI middleware that intercepts all HTTP responses to:
     1. Strip information-leakage headers (Server, X-Powered-By).
-    2. Inject robust security headers (CSP, HSTS, X-Frame-Options, etc.).
+    2. Inject robust security headers (CSP, conditional HSTS, X-Frame-Options, etc.).
     3. Disable client caching on sensitive /api/* endpoints.
     4. Protect against memory exhaustion / payload DoS.
     """
@@ -105,6 +111,15 @@ class SecurityHeadersMiddleware:
 
         path = scope.get("path", "")
         is_api = path.startswith("/api/")
+        is_https = _is_https_request(scope, headers_dict)
+        allow_iframe = (not is_https) or os.environ.get("ALLOW_IFRAME_PREVIEW", "").lower() in ("true", "1", "yes")
+
+        csp_parts = [BASE_CSP_PREFIX]
+        if not allow_iframe:
+            csp_parts.append("frame-ancestors 'none'")
+        if is_https:
+            csp_parts.append("upgrade-insecure-requests")
+        csp_policy = "; ".join(csp_parts)
 
         async def send_with_hardened_headers(message):
             if message["type"] == "http.response.start":
@@ -118,21 +133,27 @@ class SecurityHeadersMiddleware:
 
                 # Security headers to enforce
                 headers_to_add = [
-                    (b"content-security-policy", CSP_POLICY.encode("utf-8")),
-                    (b"x-frame-options", b"DENY"),
+                    (b"content-security-policy", csp_policy.encode("utf-8")),
                     (b"x-content-type-options", b"nosniff"),
                     (b"referrer-policy", b"strict-origin-when-cross-origin"),
                     (b"permissions-policy", PERMISSIONS_POLICY.encode("utf-8")),
-                    (b"strict-transport-security", b"max-age=31536000; includeSubDomains; preload"),
                     (b"cross-origin-opener-policy", b"same-origin"),
-                    (b"cross-origin-resource-policy", b"same-origin"),
-                    (b"x-xss-protection", b"0"),  # Modern best practice: disable legacy buggy XSS auditor
+                    (b"x-xss-protection", b"0"),
                 ]
 
-                # Sensitive API responses must never be cached by intermediaries
+                if not allow_iframe:
+                    headers_to_add.append((b"x-frame-options", b"DENY"))
+
+                if is_https:
+                    headers_to_add.append(
+                        (b"strict-transport-security", b"max-age=31536000; includeSubDomains; preload")
+                    )
+
+                # Sensitive API responses must never be cached by CloudFront or browsers
                 if is_api:
                     headers_to_add.extend([
-                        (b"cache-control", b"no-store, no-cache, must-revalidate, max-age=0"),
+                        (b"cross-origin-resource-policy", b"same-origin"),
+                        (b"cache-control", b"no-store, no-cache, must-revalidate, private, max-age=0"),
                         (b"pragma", b"no-cache"),
                         (b"expires", b"0"),
                     ])
@@ -144,7 +165,6 @@ class SecurityHeadersMiddleware:
                     if k not in existing_names:
                         final_headers.append((k, v))
                     else:
-                        # Overwrite if already present
                         final_headers = [(hk, hv) if hk.lower() != k else (k, v) for hk, hv in final_headers]
 
                 message["headers"] = final_headers

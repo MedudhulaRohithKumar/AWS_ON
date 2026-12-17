@@ -1,0 +1,405 @@
+AWSTemplateFormatVersion: '2010-09-17'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Xenon Multi-Lambda Serverless Platform — 8 Dedicated Microservice Lambdas behind
+  HTTP API Gateway + AWS DynamoDB 25 GB Free Tier Single-Table + Saturday IST Rotation.
+
+Parameters:
+  ImageUri:
+    Type: String
+    Description: ECR container image URI built from backend/Dockerfile
+  JwtSecret:
+    Type: String
+    NoEcho: true
+  PipelineCheckinSecret:
+    Type: String
+    NoEcho: true
+  CorsOrigin:
+    Type: String
+    Default: https://builds-uat.shrituljabhavani.org
+  SenderEmail:
+    Type: String
+    Default: noreply@xenon.io
+  JenkinsUrl:
+    Type: String
+    Default: ""
+  JenkinsUser:
+    Type: String
+    Default: ""
+  JenkinsApiToken:
+    Type: String
+    NoEcho: true
+    Default: ""
+  JenkinsJobToken:
+    Type: String
+    NoEcho: true
+    Default: ""
+  JenkinsInstanceId:
+    Type: String
+    Default: i-0a91e56b4d32091fa
+  UatInstanceId:
+    Type: String
+    Default: i-0d54a88b2e77319fa
+  DbIdentifier:
+    Type: String
+    Default: uat-db
+  ArchiveBucketName:
+    Type: String
+    Default: ""
+
+Globals:
+  Function:
+    PackageType: Image
+    Timeout: 20
+    MemorySize: 256
+    Environment:
+      Variables:
+        STORAGE_MODE: dynamodb
+        DYNAMODB_TABLE_NAME: !Ref XenonDataTable
+        JWT_SECRET: !Ref JwtSecret
+        PIPELINE_CHECKIN_SECRET: !Ref PipelineCheckinSecret
+        ALLOWED_ORIGINS: !Ref CorsOrigin
+        SENDER_EMAIL: !Ref SenderEmail
+        JENKINS_URL: !Ref JenkinsUrl
+        JENKINS_USER: !Ref JenkinsUser
+        JENKINS_API_TOKEN: !Ref JenkinsApiToken
+        JENKINS_JOB_TOKEN: !Ref JenkinsJobToken
+        JENKINS_INSTANCE: !Ref JenkinsInstanceId
+        UAT_INSTANCE: !Ref UatInstanceId
+        DB_IDENTIFIER: !Ref DbIdentifier
+        S3_ARCHIVE_BUCKET: !Ref ArchiveBucketName
+        ENABLE_DEMO_MODE: "false"
+        AWS_LIVE_MODE: "true"
+
+Resources:
+  # ─── DynamoDB Table (Strictly Configured for 25 GB / 25 RCU / 25 WCU Free Tier) ─
+  XenonDataTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: XenonData
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: 15
+        WriteCapacityUnits: 15
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+          ProvisionedThroughput:
+            ReadCapacityUnits: 10
+            WriteCapacityUnits: 10
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  XenonHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref CorsOrigin
+        AllowMethods:
+          - GET
+          - POST
+          - PUT
+          - PATCH
+          - DELETE
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+          - X-Requested-With
+        ExposeHeaders:
+          - X-Refreshed-Token
+          - X-Auth-Reason
+        AllowCredentials: true
+
+  # ─── 8 Separate Lambda Microservices ───────────────────────────────────────────
+  AuthOwnerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: xenon-auth-owner-fn
+      ImageUri: !Ref ImageUri
+      ImageConfig:
+        Command: ["lambdas.auth_owner_lambda.lambda_handler"]
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref XenonDataTable
+      Events:
+        AuthProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref XenonHttpApi
+            Path: /api/auth/{proxy+}
+            Method: ANY
+        OwnerProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref XenonHttpApi
+            Path: /api/owner/{proxy+}
+            Method: ANY
+        AdminProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref XenonHttpApi
+            Path: /api/admin/{proxy+}
+            Method: ANY
+        WeeklySaturdayIstRotation:
+          Type: Schedule
+          Properties:
+            Schedule: cron(30 18 ? * SAT *)
+            Input: '{"source":"xenon-scheduler","action":"rotate_logs","force":true}'
+
+  ServersFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: xenon-servers-fn
+      ImageUri: !Ref ImageUri
+      Timeout: 25
+      ImageConfig:
+        Command: ["lambdas.servers_lambda.lambda_handler"]
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref XenonDataTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - ec2:DescribeInstances
+                - ec2:StartInstances
+                - ec2:StopInstances
+                - ec2:RebootInstances
+                - ec2:CreateTags
+                - ec2:DeleteTags
+                - rds:DescribeDBInstances
+                - rds:StartDBInstance
+                - rds:StopDBInstance
+                - rds:RebootDBInstance
+                - rds:AddTagsToResource
+                - rds:RemoveTagsFromResource
+                - rds:ListTagsForResource
+                - scheduler:CreateSchedule
+                - scheduler:DeleteSchedule
+                - iam:PassRole
+                - cloudwatch:GetMetricData
+              Resource: "*"
+      Events:
+        ServersRoot:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref XenonHttpApi
+            Path: /api/servers
+            Method: ANY
+        ServersProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref XenonHttpApi
+            Path: /api/servers/{proxy+}
+            Method: ANY
+        ExtensionsProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref XenonHttpApi
+            Path: /api/extensions/{proxy+}
+            Method: ANY
+
+  PipelinesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: xenon-pipelines-fn
+      ImageUri: !Ref ImageUri
+      MemorySize: 512
+      Timeout: 30
+      ImageConfig:
+        Command: ["lambdas.pipelines_lambda.lambda_handler"]
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref XenonDataTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - ec2:DescribeInstances
+                - ec2:StartInstances
+                - rds:DescribeDBInstances
+                - rds:StartDBInstance
+                - ses:SendEmail
+                - lambda:GetFunctionConfiguration
+                - lambda:UpdateFunctionConfiguration
+              Resource: "*"
+      Events:
+        PipelinesRoot:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref XenonHttpApi
+            Path: /api/pipelines
+            Method: ANY
+        PipelinesProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref XenonHttpApi
+            Path: /api/pipelines/{proxy+}
+            Method: ANY
+        LegacyJenkinsAction:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref XenonHttpApi
+            Path: /api/jenkins-action
+            Method: POST
+
+  WorkflowsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: xenon-workflows-fn
+      ImageUri: !Ref ImageUri
+      ImageConfig:
+        Command: ["lambdas.workflows_lambda.lambda_handler"]
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref XenonDataTable
+      Events:
+        WorkflowsRoot:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref XenonHttpApi
+            Path: /api/workflows
+            Method: ANY
+        WorkflowsProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref XenonHttpApi
+            Path: /api/workflows/{proxy+}
+            Method: ANY
+
+  AiDoctorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: xenon-ai-doctor-fn
+      ImageUri: !Ref ImageUri
+      MemorySize: 512
+      Timeout: 25
+      ImageConfig:
+        Command: ["lambdas.ai_doctor_lambda.lambda_handler"]
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref XenonDataTable
+      Events:
+        AiDoctorProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref XenonHttpApi
+            Path: /api/ai-doctor/{proxy+}
+            Method: ANY
+
+  LogsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: xenon-logs-fn
+      ImageUri: !Ref ImageUri
+      ImageConfig:
+        Command: ["lambdas.logs_lambda.lambda_handler"]
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref XenonDataTable
+      Events:
+        LogsRoot:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref XenonHttpApi
+            Path: /api/logs
+            Method: ANY
+        LogsProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref XenonHttpApi
+            Path: /api/logs/{proxy+}
+            Method: ANY
+
+  MetricsCostFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: xenon-metrics-cost-fn
+      ImageUri: !Ref ImageUri
+      ImageConfig:
+        Command: ["lambdas.metrics_cost_lambda.lambda_handler"]
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref XenonDataTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref XenonDataTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - cloudwatch:GetMetricData
+                - ce:GetCostAndUsage
+                - dynamodb:DescribeTable
+                - dynamodb:DescribeTimeToLive
+              Resource: "*"
+      Events:
+        MetricsProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref XenonHttpApi
+            Path: /api/metrics/{proxy+}
+            Method: ANY
+
+  SettingsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: xenon-settings-fn
+      ImageUri: !Ref ImageUri
+      ImageConfig:
+        Command: ["lambdas.settings_lambda.lambda_handler"]
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref XenonDataTable
+      Events:
+        SettingsRoot:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref XenonHttpApi
+            Path: /api/settings
+            Method: ANY
+        SettingsProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref XenonHttpApi
+            Path: /api/settings/{proxy+}
+            Method: ANY
+        SearchRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref XenonHttpApi
+            Path: /api/search
+            Method: GET
+        PublicProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref XenonHttpApi
+            Path: /api/public/{proxy+}
+            Method: ANY
+
+Outputs:
+  HttpApiUrl:
+    Description: Xenon API Gateway HTTP API endpoint
+    Value: !Sub "https://${XenonHttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  DynamoDBTableName:
+    Description: Single-table DynamoDB persistence (25 GB Free Tier + TTL)
+    Value: !Ref XenonDataTable

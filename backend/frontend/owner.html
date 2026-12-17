@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta content="width=device-width, initial-scale=1.0" name="viewport" />
+  <meta content="web_dashboard" name="shell-type" />
+  <title>Xenon — Owner Control Portal</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="alternate icon" href="/favicon.ico" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script id="tailwind-config">
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            primary: '#272727',
+            'on-primary': '#ffffff',
+            'primary-hover': '#3f3f46',
+            secondary: '#c8153d',
+            accent: '#2563eb',
+            neutral: '#f7f7f8',
+            surface: '#ffffff',
+            'on-surface': '#272727',
+            'on-surface-variant': '#6d6d6d',
+            'surface-container': '#ededf0',
+            background: '#f7f7f8',
+            'text-primary': '#272727',
+            'text-secondary': '#6d6d6d',
+            'text-muted': '#59595e',
+            border: '#e8e8ea',
+            outline: '#d4d4d8',
+            'border-subtle': '#f0f0f2',
+            success: '#0f7a36',
+          }
+        }
+      }
+    };
+  </script>
+  <link rel="stylesheet" href="css/xenon.css" />
+</head>
+<body class="bg-background text-text-primary antialiased min-h-screen">
+  <aside id="opSidebar" class="fixed left-0 top-0 h-full w-60 bg-surface border-r border-border z-50 flex flex-col justify-between py-4">
+    <div>
+      <a href="index.html" class="px-5 pb-4 mb-3 border-b border-border-subtle flex items-center gap-2">
+        <svg class="w-5 h-5 text-text-primary shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+          <circle cx="5" cy="5" r="2"></circle><circle cx="19" cy="5" r="2"></circle>
+          <circle cx="5" cy="19" r="2"></circle><circle cx="19" cy="19" r="2"></circle>
+          <circle cx="12" cy="12" r="2.2" fill="#c8153d" stroke="#c8153d"></circle>
+          <path d="M6.6 6.6L10.3 10.3M17.4 6.6L13.7 10.3M6.6 17.4L10.3 13.7M17.4 17.4L13.7 13.7"></path>
+        </svg>
+        <span class="font-display font-semibold text-[16px] tracking-tight text-text-primary">xenon</span>
+        <span class="font-mono-tech text-[9px] font-semibold uppercase px-1.5 py-0.5 rounded bg-primary text-on-primary">BETA</span>
+      </a>
+      <div class="px-4 mb-4">
+        <button type="button" id="opClusterBtn" class="w-full bg-background border border-border rounded-lg px-3 py-1.5 flex items-center justify-between text-[11.5px] font-mono-tech cursor-pointer hover:border-outline">
+          <div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-success"></span><span id="opClusterLabel" class="text-text-primary font-medium">CLUSTER AP-SOUTH</span></div>
+          <span class="material-symbols-outlined text-[15px] text-text-muted">unfold_more</span>
+        </button>
+      </div>
+      <nav class="px-3 space-y-0.5 text-[13.5px]">
+        <a class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-text-secondary hover:bg-surface-container hover:text-text-primary transition-colors" href="dashboard.html"><span class="material-symbols-outlined text-[18px]">grid_view</span><span>Overview</span></a>
+        <a class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-text-secondary hover:bg-surface-container hover:text-text-primary transition-colors" href="servers.html"><span class="material-symbols-outlined text-[18px]">dns</span><span>UAT &amp; Dev Servers</span></a>
+        <a class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-text-secondary hover:bg-surface-container hover:text-text-primary transition-colors" href="pipelines.html"><span class="material-symbols-outlined text-[18px]">alt_route</span><span>Pipelines</span></a>
+        <a class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-text-secondary hover:bg-surface-container hover:text-text-primary transition-colors" href="workflows.html"><span class="material-symbols-outlined text-[18px]">view_kanban</span><span>Workflows/Jira</span></a>
+        <a class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-text-secondary hover:bg-surface-container hover:text-text-primary transition-colors" href="ai-doctor.html"><span class="material-symbols-outlined text-[18px]">smart_toy</span><span>AI Bot</span></a>
+        <a class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-text-secondary hover:bg-surface-container hover:text-text-primary transition-colors" href="logs.html"><span class="material-symbols-outlined text-[18px]">terminal</span><span>Logs</span></a>
+        <a class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-text-secondary hover:bg-surface-container hover:text-text-primary transition-colors" href="settings.html"><span class="material-symbols-outlined text-[18px]">tune</span><span>Settings</span></a>
+      </nav>
+    </div>
+    <div class="px-4">
+      <div class="bg-background border border-border rounded-lg p-3 flex items-center justify-between text-[12px]">
+        <div class="flex items-center gap-1.5 font-medium text-text-primary"><span class="material-symbols-outlined text-[16px] text-text-secondary">bolt</span><span>Server Power</span></div>
+        <span id="opSidebarPowerPct" class="font-mono-tech text-[11px] font-semibold text-success">99.98%</span>
+      </div>
+    </div>
+  </aside>
+
+  <div class="pl-60 op-main-shell flex flex-col min-h-screen">
+    <header class="sticky top-0 h-14 bg-surface/90 backdrop-blur-md border-b border-border z-40 px-6 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <button id="xnSidebarToggleBtn" type="button" title="Toggle 3D Sidebar ([)" class="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-lg border border-border bg-background hover:bg-surface-container text-text-primary cursor-pointer" aria-label="Toggle 3D Sidebar">
+          <span class="material-symbols-outlined xn-toggle-icon text-[18px]">menu_open</span>
+        </button>
+        <button id="opMobileMenuBtn" type="button" class="lg:hidden p-1.5 rounded-lg border border-border bg-background text-text-primary cursor-pointer" aria-label="Toggle Menu"><span class="material-symbols-outlined text-[18px]">menu</span></button>
+        <div class="flex items-center gap-1.5 bg-background border border-border rounded-lg px-2.5 py-1 text-[12px]">
+          <span class="font-mono-tech text-text-muted">ENV:</span>
+          <select id="opEnvSelect" class="bg-transparent font-medium text-text-primary focus:outline-none cursor-pointer"><option value="Staging-UAT">Staging-UAT</option><option value="Production">Production</option></select>
+        </div>
+        <div class="hidden md:flex items-center gap-2 bg-background border border-border rounded-lg px-3 py-1.5 w-72">
+          <span class="material-symbols-outlined text-[16px] text-text-muted">search</span>
+          <input id="opGlobalSearch" class="bg-transparent text-[13px] text-text-primary placeholder-text-muted focus:outline-none w-full" placeholder="Search users, permissions, audits..." type="text" />
+        </div>
+      </div>
+      <div class="flex items-center gap-4">
+        <button id="opNotifBtn" type="button" class="relative text-text-secondary hover:text-text-primary cursor-pointer" aria-label="Notifications"><span class="material-symbols-outlined text-[20px]">notifications</span><span id="opNotifDot" class="absolute top-0 right-0 w-2 h-2 bg-secondary rounded-full"></span></button>
+        <div id="opUserMenuBtn" class="flex items-center gap-2.5 pl-3 border-l border-border">
+          <div data-op-user-initials class="w-7 h-7 rounded-full bg-primary text-on-primary font-mono-tech text-[11px] font-semibold flex items-center justify-center shrink-0">RK</div>
+          <div class="hidden lg:flex flex-col leading-tight"><span data-op-user-name class="text-[12.5px] font-medium text-text-primary">Rohith Kumar</span><span data-op-user-title class="font-mono-tech text-[10px] text-text-muted">Platform Owner</span></div>
+        </div>
+      </div>
+    </header>
+
+    <main class="flex-1 p-6 max-w-7xl w-full mx-auto space-y-6">
+      <section class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <div class="font-mono-tech text-[11px] uppercase tracking-wider text-secondary font-semibold mb-1">OWNER EXCLUSIVE CONTROL PLANE · ROLE=OWNER ONLY</div>
+          <h1 class="font-display text-[26px] font-medium tracking-tight text-text-primary">Owner Governance Portal</h1>
+          <p class="text-[13.5px] text-text-secondary mt-0.5">Create, rename, edit &amp; delete users, assign granular 16-key permissions, monitor DynamoDB 25 GB Free Tier &amp; 8-Lambda costs.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2.5">
+          <button type="button" id="ownerRefreshBtn" class="px-3.5 py-1.5 bg-surface hover:bg-surface-container border border-border rounded-lg text-[13px] font-medium text-text-primary cursor-pointer">Refresh Telemetry</button>
+          <button type="button" id="openCreateUserModalBtn" class="px-4 py-1.5 bg-primary hover:bg-primary-hover text-on-primary rounded-lg text-[13px] font-medium cursor-pointer">+ Create User</button>
+        </div>
+      </section>
+
+      <!-- KPI Strip -->
+      <section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div class="bg-surface border border-border rounded-xl p-4">
+          <div class="font-mono-tech text-[10.5px] uppercase tracking-wider text-text-muted mb-1">REGISTERED ACCOUNTS</div>
+          <div class="flex items-baseline gap-2"><span id="ownUsersCount" class="font-display text-[28px] font-medium text-text-primary">—</span><span id="ownRolesMeta" class="font-mono-tech text-[11px] text-text-secondary">loading</span></div>
+          <div id="ownSessionsMeta" class="text-[12px] text-success font-medium mt-1">— active session claims</div>
+        </div>
+        <div class="bg-surface border border-border rounded-xl p-4">
+          <div class="font-mono-tech text-[10.5px] uppercase tracking-wider text-text-muted mb-1">DYNAMODB 25 GB FREE TIER</div>
+          <div class="flex items-baseline gap-2"><span id="ownDdbUsed" class="font-display text-[28px] font-medium text-text-primary">— MB</span><span class="font-mono-tech text-[11px] text-success font-semibold">/ 25.0 GB</span></div>
+          <div id="ownDdbItems" class="text-[12px] text-text-secondary mt-1">— items · 7d TTL · 5 logs/pipe</div>
+        </div>
+        <div class="bg-surface border border-border rounded-xl p-4">
+          <div class="font-mono-tech text-[10.5px] uppercase tracking-wider text-text-muted mb-1">XENON 8-LAMBDA HOSTING</div>
+          <div class="flex items-baseline gap-2"><span id="ownInbuiltUsd" class="font-display text-[28px] font-medium text-text-primary">$—</span><span class="text-[12px] text-text-secondary">/ month</span></div>
+          <div id="ownRoiBadge" class="text-[12px] text-accent font-medium mt-1">—x net FinOps ROI</div>
+        </div>
+        <div class="bg-surface border border-border rounded-xl p-4">
+          <div class="font-mono-tech text-[10.5px] uppercase tracking-wider text-text-muted mb-1">FLEET AUTO-SLEEP SAVINGS</div>
+          <div class="flex items-baseline gap-2"><span id="ownFleetSavings" class="font-display text-[28px] font-medium text-success">$—</span><span class="text-[12px] text-text-secondary">/ mo saved</span></div>
+          <div id="ownFleetSpend" class="text-[12px] text-text-secondary mt-1">Projected spend: $—</div>
+        </div>
+      </section>
+
+      <!-- Tabs -->
+      <div class="flex flex-wrap items-center gap-2 border-b border-border text-[13px] font-medium">
+        <button type="button" data-owner-tab="users" class="px-4 py-2 border-b-2 border-primary text-text-primary cursor-pointer">Users &amp; Permissions</button>
+        <button type="button" data-owner-tab="dynamodb" class="px-4 py-2 text-text-secondary hover:text-text-primary cursor-pointer">DynamoDB 25 GB &amp; 8 Lambdas</button>
+        <button type="button" data-owner-tab="cost" class="px-4 py-2 text-text-secondary hover:text-text-primary cursor-pointer">Dynamic AWS &amp; Inbuilt Cost</button>
+        <button type="button" data-owner-tab="audit" class="px-4 py-2 text-text-secondary hover:text-text-primary cursor-pointer">7-Day IST Audit Log</button>
+      </div>
+
+      <div id="ownerTabRoot"></div>
+    </main>
+  </div>
+
+  <!-- Create / Edit / Rename User Modal -->
+  <div id="ownerUserModal" class="op-modal-overlay">
+    <div class="op-modal max-w-3xl">
+      <div class="px-6 py-4 border-b border-border flex items-center justify-between bg-background">
+        <div>
+          <div id="userModalKicker" class="font-mono-tech text-[10.5px] uppercase tracking-wider text-text-muted">OWNER ACCESS CONTROL</div>
+          <h3 id="userModalTitle" class="font-display text-[19px] font-semibold text-text-primary">Create User</h3>
+        </div>
+        <button type="button" data-close-modal="ownerUserModal" class="w-8 h-8 rounded-lg bg-surface border border-border text-text-secondary hover:text-text-primary cursor-pointer">✕</button>
+      </div>
+      <form id="ownerUserForm" class="p-6 space-y-4 overflow-y-auto">
+        <input type="hidden" id="usrEditId" />
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div>
+            <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">Username</label>
+            <input id="usrUsername" required placeholder="dev.alex" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px] font-mono-tech" />
+          </div>
+          <div>
+            <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">Display Name</label>
+            <input id="usrDisplayName" placeholder="Alex Mercer" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px]" />
+          </div>
+          <div>
+            <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">Role</label>
+            <select id="usrRole" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px]">
+              <option value="user">user (Scoped Dev)</option>
+              <option value="admin">admin (Operations Admin)</option>
+              <option value="owner">owner (Full Governance)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div>
+            <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">Password <span id="usrPwdHint" class="normal-case text-text-secondary">(required)</span></label>
+            <input id="usrPassword" type="password" placeholder="••••••••" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px]" />
+          </div>
+          <div>
+            <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">Technology Scope</label>
+            <select id="usrTech" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px]">
+              <option value="">All (Java &amp; .NET)</option>
+              <option value="java">Java Only</option>
+              <option value="dotnet">.NET Only</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">Job Title</label>
+            <input id="usrTitle" placeholder="Platform Engineer" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px]" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">SES Alert Emails (comma-separated)</label>
+            <input id="usrEmails" placeholder="dev@xenon.io, qa@xenon.io" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px] font-mono-tech" />
+            <label class="flex items-center gap-2 mt-2.5 text-[12.5px] cursor-pointer">
+              <input id="usrActive" type="checkbox" checked class="w-4 h-4 accent-primary" />
+              <span class="font-medium text-text-primary">Account Active</span>
+            </label>
+          </div>
+          <div>
+            <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">Allowed Jenkins Pipelines</label>
+            <div id="usrJobsCheckboxes" class="bg-background border border-border rounded-lg p-2.5 max-h-28 overflow-y-auto space-y-1 text-[12px]"></div>
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">Assigned EC2 / RDS Instances (for scoped `user` role)</label>
+          <div id="usrServersCheckboxes" class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 bg-background border border-border rounded-lg p-2.5 max-h-28 overflow-y-auto text-[12px]"></div>
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <label class="font-mono-tech text-[10.5px] uppercase text-text-muted">Granular Permissions Matrix (16 Keys)</label>
+            <button type="button" id="applyRoleDefaultsBtn" class="text-[11.5px] font-medium text-accent hover:underline cursor-pointer">Reset to Role Defaults</button>
+          </div>
+          <div id="usrPermissionsGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-background border border-border rounded-lg p-3 max-h-52 overflow-y-auto text-[12px]"></div>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-3 border-t border-border-subtle">
+          <button type="button" data-close-modal="ownerUserModal" class="px-4 py-2 rounded-lg bg-surface border border-border text-[13px] font-medium cursor-pointer">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-primary hover:bg-primary-hover text-on-primary text-[13px] font-medium cursor-pointer">Save User →</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="js/config.js"></script>
+  <script type="module" src="js/owner.js"></script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-name: Deploy CSR to AWS Lambda
+name: Deploy Xenon Multi-Lambda Platform
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
 
 jobs:
   deploy:
-    name: Build & Deploy to Lambda
+    name: Build Image & Update 8 Xenon Microservice Lambdas
     runs-on: ubuntu-latest
 
     steps:
@@ -28,79 +28,50 @@ jobs:
 
       - name: Ensure ECR Repository Exists
         env:
-          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'service-up' }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'xenon-platform' }}
         run: |
-          echo "Checking ECR repository: $ECR_REPOSITORY"
           aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" > /dev/null 2>&1 || \
           aws ecr create-repository \
             --repository-name "$ECR_REPOSITORY" \
             --image-scanning-configuration scanOnPush=true \
-            --region ${{ vars.AWS_REGION || 'ap-south-1' }}
+            --region "${{ vars.AWS_REGION || 'ap-south-1' }}"
 
-      - name: Build, tag, and push Docker image to ECR
+      - name: Build & Push Docker Image
+        id: build-image
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'service-up' }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'xenon-platform' }}
           IMAGE_TAG: ${{ github.sha }}
-        run: |
-          echo "Building container image for linux/amd64..."
-          docker build --platform linux/amd64 \
-            -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG \
-            -t $ECR_REGISTRY/$ECR_REPOSITORY:latest \
-            backend/
-          
-          echo "Pushing images to Amazon ECR..."
-          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
-          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
-
-      - name: Update or Create AWS Lambda Function
-        env:
-          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'service-up' }}
-          IMAGE_TAG: ${{ github.sha }}
-          LAMBDA_FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME || 'serviceup' }}
-          LAMBDA_ROLE_ARN: ${{ secrets.LAMBDA_ROLE_ARN }}
         run: |
           IMAGE_URI="$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
-          echo "Deploying Lambda function '$LAMBDA_FUNCTION_NAME' with image: $IMAGE_URI"
-          
-          if aws lambda get-function --function-name "$LAMBDA_FUNCTION_NAME" > /dev/null 2>&1; then
-            echo "Function '$LAMBDA_FUNCTION_NAME' exists. Updating function code..."
-            aws lambda update-function-code \
-              --function-name "$LAMBDA_FUNCTION_NAME" \
-              --image-uri "$IMAGE_URI"
-            
-            echo "Waiting for Lambda function update to complete..."
-            aws lambda wait function-updated --function-name "$LAMBDA_FUNCTION_NAME"
-            echo "Lambda function code updated successfully!"
-          else
-            echo "Function '$LAMBDA_FUNCTION_NAME' does not exist. Creating..."
-            if [ -z "$LAMBDA_ROLE_ARN" ]; then
-              echo "Error: LAMBDA_ROLE_ARN secret is required to create the function."
-              exit 1
-            fi
-            aws lambda create-function \
-              --function-name "$LAMBDA_FUNCTION_NAME" \
-              --package-type Image \
-              --code ImageUri="$IMAGE_URI" \
-              --role "$LAMBDA_ROLE_ARN" \
-              --timeout 30 \
-              --memory-size 512
-              
-            echo "Waiting for Lambda function to become active..."
-            aws lambda wait function-active --function-name "$LAMBDA_FUNCTION_NAME"
-            echo "Lambda function created successfully!"
-          fi
+          docker build --platform linux/amd64 \
+            -t "$IMAGE_URI" \
+            -t "$ECR_REGISTRY/$ECR_REPOSITORY:latest" \
+            backend/
+          docker push "$IMAGE_URI"
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:latest"
+          echo "image_uri=$IMAGE_URI" >> "$GITHUB_OUTPUT"
 
-      - name: Show Lambda Function URL
+      - name: Update Deployed Xenon Microservice Lambdas
         env:
-          LAMBDA_FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME || 'serviceup' }}
+          IMAGE_URI: ${{ steps.build-image.outputs.image_uri }}
         run: |
-          URL=$(aws lambda get-function-url-config --function-name "$LAMBDA_FUNCTION_NAME" --query "FunctionUrl" --output text 2>/dev/null || echo "")
-          if [ -n "$URL" ]; then
-            echo "=========================================================="
-            echo "🚀 Lambda Function URL: $URL"
-            echo "=========================================================="
-          else
-            echo "Note: No Lambda Function URL configured yet. If using Function URLs, configure it in AWS Console → Lambda → Configuration → Function URL."
-          fi
+          FUNCTIONS=(
+            "xenon-auth-owner-fn"
+            "xenon-servers-fn"
+            "xenon-pipelines-fn"
+            "xenon-workflows-fn"
+            "xenon-ai-doctor-fn"
+            "xenon-logs-fn"
+            "xenon-metrics-cost-fn"
+            "xenon-settings-fn"
+          )
+          for fn in "${FUNCTIONS[@]}"; do
+            if aws lambda get-function --function-name "$fn" > /dev/null 2>&1; then
+              echo "Updating $fn -> $IMAGE_URI"
+              aws lambda update-function-code --function-name "$fn" --image-uri "$IMAGE_URI"
+              aws lambda wait function-updated --function-name "$fn"
+            else
+              echo "Skipping $fn (deploy infra/template.yaml with SAM first to provision)"
+            fi
+          done

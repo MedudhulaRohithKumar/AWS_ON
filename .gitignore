@@ -14,3 +14,10 @@ build/
 *.egg-info/
 .pytest_cache/
 users.json
+.opspulse_data/
+.xenon_data/
+
+.xenon_data/
+__pycache__/
+*.pyc
+.DS_Store
