@@ -1,77 +1,57 @@
-name: Deploy Xenon Multi-Lambda Platform
+name: Deploy Xenon to AWS
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
+permissions:
+  id-token: write   # for AWS OIDC login (no long-lived keys)
+  contents: read
+
+concurrency:
+  group: xenon-deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
+  STACK_NAME: xenon
+
 jobs:
-  deploy:
-    name: Build Image & Update 8 Xenon Microservice Lambdas
+  test:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ vars.AWS_REGION || 'ap-south-1' }}
+          python-version: "3.12"
+      - run: pip install -r backend/requirements.txt
+      - run: python -m unittest backend/tests/test_api.py -v
 
-      - name: Login to Amazon ECR
-        id: login-ecr
-        uses: aws-actions/amazon-ecr-login@v2
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
 
-      - name: Ensure ECR Repository Exists
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+
+      - name: Deploy (build image → ECR → SAM)
         env:
-          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'xenon-platform' }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          PIPELINE_CHECKIN_SECRET: ${{ secrets.PIPELINE_CHECKIN_SECRET }}
+          JENKINS_URL: ${{ secrets.JENKINS_URL }}
+          JENKINS_USER: ${{ secrets.JENKINS_USER }}
+          JENKINS_API_TOKEN: ${{ secrets.JENKINS_API_TOKEN }}
         run: |
-          aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" > /dev/null 2>&1 || \
-          aws ecr create-repository \
-            --repository-name "$ECR_REPOSITORY" \
-            --image-scanning-configuration scanOnPush=true \
-            --region "${{ vars.AWS_REGION || 'ap-south-1' }}"
-
-      - name: Build & Push Docker Image
-        id: build-image
-        env:
-          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'xenon-platform' }}
-          IMAGE_TAG: ${{ github.sha }}
-        run: |
-          IMAGE_URI="$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
-          docker build --platform linux/amd64 \
-            -t "$IMAGE_URI" \
-            -t "$ECR_REGISTRY/$ECR_REPOSITORY:latest" \
-            backend/
-          docker push "$IMAGE_URI"
-          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:latest"
-          echo "image_uri=$IMAGE_URI" >> "$GITHUB_OUTPUT"
-
-      - name: Update Deployed Xenon Microservice Lambdas
-        env:
-          IMAGE_URI: ${{ steps.build-image.outputs.image_uri }}
-        run: |
-          FUNCTIONS=(
-            "xenon-auth-owner-fn"
-            "xenon-servers-fn"
-            "xenon-pipelines-fn"
-            "xenon-workflows-fn"
-            "xenon-ai-doctor-fn"
-            "xenon-logs-fn"
-            "xenon-metrics-cost-fn"
-            "xenon-settings-fn"
-          )
-          for fn in "${FUNCTIONS[@]}"; do
-            if aws lambda get-function --function-name "$fn" > /dev/null 2>&1; then
-              echo "Updating $fn -> $IMAGE_URI"
-              aws lambda update-function-code --function-name "$fn" --image-uri "$IMAGE_URI"
-              aws lambda wait function-updated --function-name "$fn"
-            else
-              echo "Skipping $fn (deploy infra/template.yaml with SAM first to provision)"
-            fi
-          done
+          test -n "$JWT_SECRET" || { echo "::error::Set JWT_SECRET repo secret"; exit 1; }
+          test -n "$PIPELINE_CHECKIN_SECRET" || { echo "::error::Set PIPELINE_CHECKIN_SECRET repo secret"; exit 1; }
+          bash deploy.sh | grep -v "Save these secrets"
