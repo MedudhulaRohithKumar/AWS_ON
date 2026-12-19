@@ -1,0 +1,72 @@
+name: Seed Initial Owner in DynamoDB (One-Time)
+
+on:
+  workflow_dispatch:
+    inputs:
+      username:
+        description: "Owner username"
+        required: true
+        default: "owner"
+        type: string
+      display_name:
+        description: "Owner display name"
+        required: true
+        default: "Rohith Kumar"
+        type: string
+      email:
+        description: "Owner email"
+        required: true
+        type: string
+      overwrite:
+        description: "Overwrite if this username already exists?"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  seed-owner:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install boto3
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'ap-south-1' }}
+
+      - name: Create Owner account in existing DynamoDB table
+        env:
+          DYNAMODB_TABLE_NAME: ${{ vars.DYNAMODB_TABLE_NAME || 'XenonData' }}
+          AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
+          OWNER_INITIAL_PASSWORD: ${{ secrets.OWNER_INITIAL_PASSWORD }}
+          INPUT_USERNAME: ${{ github.event.inputs.username }}
+          INPUT_DISPLAY_NAME: ${{ github.event.inputs.display_name }}
+          INPUT_EMAIL: ${{ github.event.inputs.email }}
+          INPUT_OVERWRITE: ${{ github.event.inputs.overwrite }}
+        run: |
+          set -euo pipefail
+          test -n "$OWNER_INITIAL_PASSWORD" || { echo "::error::Set OWNER_INITIAL_PASSWORD in GitHub Secrets first"; exit 1; }
+          OVERWRITE_FLAG=""
+          if [[ "$INPUT_OVERWRITE" == "true" ]]; then
+            OVERWRITE_FLAG="--overwrite"
+          fi
+          python3 seed_owner_dynamodb.py \
+            --table "$DYNAMODB_TABLE_NAME" \
+            --region "$AWS_REGION" \
+            --username "$INPUT_USERNAME" \
+            --display-name "$INPUT_DISPLAY_NAME" \
+            --email "$INPUT_EMAIL" \
+            --password "$OWNER_INITIAL_PASSWORD" \
+            $OVERWRITE_FLAG
+          echo "Done! Remove the OWNER_INITIAL_PASSWORD secret from GitHub after logging in."
