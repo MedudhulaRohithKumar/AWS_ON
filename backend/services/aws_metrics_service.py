@@ -123,6 +123,22 @@ LAMBDA_ARCHITECTURE_MANIFEST: List[Dict[str, Any]] = [
         "trigger": "HTTP API (CloudWatch + 6h Cached Cost Explorer)",
     },
     {
+        "function": "xenon-traffic-fn",
+        "handler": "lambdas.traffic_lambda.lambda_handler",
+        "routes": ["/api/traffic/*"],
+        "memory_mb": 256,
+        "timeout_s": 20,
+        "trigger": "HTTP API (AWS WAFv2 + CloudFront CloudWatch)",
+    },
+    {
+        "function": "xenon-codecommit-fn",
+        "handler": "lambdas.codecommit_lambda.lambda_handler",
+        "routes": ["/api/codecommit/*"],
+        "memory_mb": 256,
+        "timeout_s": 25,
+        "trigger": "HTTP API (CodeCommit PR + CodePipeline + SES)",
+    },
+    {
         "function": "xenon-settings-fn",
         "handler": "lambdas.settings_lambda.lambda_handler",
         "routes": ["/api/settings/*", "/api/search", "/api/public/*"],
@@ -198,6 +214,7 @@ def fetch_cloudwatch_fleet_metrics(servers: List[Dict[str, Any]]) -> Dict[str, A
     ram_pcts = []
     total_vcpu = 0
     total_ram_gb = 0
+    cpu_candidates: List[Dict[str, Any]] = []
     for s in servers:
         if not s.get("is_active", True):
             continue
@@ -206,10 +223,24 @@ def fetch_cloudwatch_fleet_metrics(servers: List[Dict[str, Any]]) -> Dict[str, A
         total_vcpu += int(s.get("vcpu", 2))
         total_ram_gb += int(s.get("ram_gb", 8))
         if is_up:
-            cpu_val = per_instance_cpu.get(s["instance_id"], float(s.get("cpu_pct", 24)))
+            cpu_val = round(per_instance_cpu.get(s["instance_id"], float(s.get("cpu_pct", 24))), 1)
+            ram_val = round(float(s.get("ram_pct", 42)), 1)
             running_cpus.append(cpu_val)
-            ram_pcts.append(float(s.get("ram_pct", 42)))
+            ram_pcts.append(ram_val)
+            cpu_candidates.append({
+                "id": s.get("id", s["instance_id"]),
+                "display_name": s.get("display_name", s["instance_id"]),
+                "instance_id": s["instance_id"],
+                "type": s.get("type", "EC2"),
+                "environment": (s.get("environment") or "UAT").upper(),
+                "region": s.get("region", "ap-south-1"),
+                "instance_class": s.get("instance_class", ""),
+                "cpu_pct": cpu_val,
+                "ram_pct": ram_val,
+                "status": status,
+            })
 
+    cpu_candidates.sort(key=lambda x: x["cpu_pct"], reverse=True)
     avg_cpu = round(sum(running_cpus) / len(running_cpus), 1) if running_cpus else 0.0
     avg_ram = round(sum(ram_pcts) / len(ram_pcts), 1) if ram_pcts else 0.0
 
@@ -221,6 +252,8 @@ def fetch_cloudwatch_fleet_metrics(servers: List[Dict[str, Any]]) -> Dict[str, A
         "total_vcpu": total_vcpu,
         "total_ram_gb": total_ram_gb,
         "per_instance_cpu": per_instance_cpu,
+        "top_cpu_server": cpu_candidates[0] if cpu_candidates else None,
+        "cpu_leaderboard": cpu_candidates[:5],
     }
 
 
@@ -304,6 +337,8 @@ def compute_fleet_cost_and_savings(servers: Optional[List[Dict[str, Any]]] = Non
     always_on_monthly = 0.0
     ec2_monthly = 0.0
     rds_monthly = 0.0
+    env_monthly: Dict[str, float] = {"DEV": 0.0, "UAT": 0.0, "PREVIEW": 0.0, "PROD": 0.0}
+    env_counts: Dict[str, int] = {"DEV": 0, "UAT": 0, "PREVIEW": 0, "PROD": 0}
     running_count = 0
     stopped_count = 0
 
@@ -312,11 +347,16 @@ def compute_fleet_cost_and_savings(servers: Optional[List[Dict[str, Any]]] = Non
         status = srv.get("status_override") or ("available" if srv.get("type") == "RDS" else "running")
         is_up = status in ("running", "available", "pending")
         is_prod = str(srv.get("env_scope", "")).lower() == "production"
+        raw_env = str(srv.get("environment") or ("PROD" if is_prod else "UAT")).strip().upper()
+        env_bucket = raw_env if raw_env in env_monthly else ("PROD" if "PROD" in raw_env else ("DEV" if "DEV" in raw_env else "UAT"))
 
         always_on_monthly += rate * 730.0
         # Non-prod nodes run ~11h/day Mon-Fri (~242h/mo) with auto-sleep; Prod runs 730h/mo
         active_hours_mo = 730.0 if is_prod else (242.0 if is_up else 110.0)
         node_monthly = rate * active_hours_mo
+
+        env_monthly[env_bucket] += node_monthly
+        env_counts[env_bucket] += 1
 
         if srv.get("type") == "RDS":
             rds_monthly += node_monthly
@@ -334,6 +374,18 @@ def compute_fleet_cost_and_savings(servers: Optional[List[Dict[str, Any]]] = Non
     monthly_savings = round(max(0.0, unoptimized_monthly - actual_monthly), 2)
     savings_pct = round((monthly_savings / max(1.0, unoptimized_monthly)) * 100, 1)
 
+    now = datetime.now(timezone.utc)
+    mtd_scale = max(1, now.day) / 30.0
+    by_environment = {
+        k: {
+            "nodes": env_counts[k],
+            "monthly_projected_usd": round(v, 2),
+            "mtd_usd": round(v * mtd_scale, 2),
+            "share_pct": round((v / max(0.01, actual_monthly)) * 100, 1) if actual_monthly > 0 else 0.0,
+        }
+        for k, v in env_monthly.items()
+    }
+
     return {
         "total_nodes": len(active_list),
         "running_nodes": running_count,
@@ -341,6 +393,10 @@ def compute_fleet_cost_and_savings(servers: Optional[List[Dict[str, Any]]] = Non
         "running_hourly_burn_usd": round(running_hr_burn, 4),
         "ec2_monthly_usd": round(ec2_monthly, 2),
         "rds_monthly_usd": round(rds_monthly, 2),
+        "mtd_estimated_usd": round(actual_monthly * mtd_scale, 2),
+        "mtd_dev_usd": by_environment["DEV"]["mtd_usd"],
+        "mtd_uat_usd": by_environment["UAT"]["mtd_usd"],
+        "by_environment": by_environment,
         "monthly_unoptimized_usd": unoptimized_monthly,
         "monthly_actual_spend_usd": actual_monthly,
         "monthly_savings_usd": monthly_savings,

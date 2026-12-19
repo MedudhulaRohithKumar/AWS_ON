@@ -396,6 +396,59 @@ Resources:
             Path: /api/public/{proxy+}
             Method: ANY
 
+  TrafficFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: xenon-traffic-fn
+      ImageUri: !Ref ImageUri
+      ImageConfig:
+        Command: ["lambdas.traffic_lambda.lambda_handler"]
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref XenonDataTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - cloudwatch:GetMetricData
+                - cloudfront:ListDistributions
+                - wafv2:ListWebACLs
+              Resource: "*"
+      Events:
+        TrafficProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref XenonHttpApi
+            Path: /api/traffic/{proxy+}
+            Method: ANY
+
+  CodeCommitFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: xenon-codecommit-fn
+      ImageUri: !Ref ImageUri
+      ImageConfig:
+        Command: ["lambdas.codecommit_lambda.lambda_handler"]
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref XenonDataTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - codecommit:ListRepositories
+                - codecommit:ListBranches
+                - codecommit:CreatePullRequest
+                - codecommit:MergePullRequestByFastForward
+                - codepipeline:StartPipelineExecution
+                - ses:SendEmail
+              Resource: "*"
+      Events:
+        CodeCommitProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref XenonHttpApi
+            Path: /api/codecommit/{proxy+}
+            Method: ANY
+
   FrontendFunction:
     Type: AWS::Serverless::Function
     Properties:

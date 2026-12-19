@@ -310,7 +310,7 @@ async def global_search(
             or needle in iss.get("branch", "").lower()
         ):
             results.append({
-                "category": "Jira Issue",
+                "category": "Team Ticket",
                 "title": f"{iss['key']} · {iss['title']}",
                 "subtitle": f"{iss.get('epic')} · {iss.get('status')}",
                 "href": f"workflows.html?q={iss['key']}",

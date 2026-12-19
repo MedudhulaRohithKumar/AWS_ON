@@ -299,6 +299,7 @@ async def rollback_incident_pr(
     return inc
 
 
+@router.post("/incidents/{incident_id}/create-ticket")
 @router.post("/incidents/{incident_id}/create-jira")
 async def create_jira_from_incident(
     incident_id: str,
@@ -318,12 +319,13 @@ async def create_jira_from_incident(
 
     nums = [int(i["key"][4:]) for i in issues if i.get("key", "").startswith("OPS-") and i["key"][4:].isdigit()]
     next_num = max(nums, default=434) + 1
-    jira_key = f"OPS-{next_num}"
+    ticket_key = f"OPS-{next_num}"
 
     new_issue = {
         "id": f"iss-{next_num}",
-        "key": jira_key,
+        "key": ticket_key,
         "title": f"[{inc['id']}] {inc['title']} on {inc['service']}",
+        "team": "AI",
         "epic": "AI SENTINEL",
         "priority": "P1 HIGH" if inc.get("severity") == "critical" else "P2 MEDIUM",
         "status": "in_dev",
@@ -338,10 +340,10 @@ async def create_jira_from_incident(
     issues.insert(0, new_issue)
     save_workflows_state(state)
 
-    inc["jira_key"] = jira_key
+    inc["jira_key"] = ticket_key
     inc.setdefault("chat_history", []).append({
         "role": "assistant",
-        "text": f"Created Jira ticket {jira_key} in Sprint 24-B and linked sandbox {inc['service']}.",
+        "text": f"Created Team Workflow ticket {ticket_key} and linked sandbox {inc['service']}.",
         "timestamp": _now_str(),
     })
     incidents[idx] = inc
@@ -351,10 +353,10 @@ async def create_jira_from_incident(
         "id": str(uuid.uuid4()),
         "user_id": current_user["id"],
         "username": current_user["username"],
-        "action": "CREATE_JIRA_FROM_RCA",
-        "resource_id": jira_key,
+        "action": "CREATE_TICKET_FROM_RCA",
+        "resource_id": ticket_key,
         "resource_type": "AI_DOCTOR",
-        "details": f"Created Jira {jira_key} from incident #{inc['id']}",
+        "details": f"Created workflow ticket {ticket_key} from incident #{inc['id']}",
         "timestamp": _now_str(),
         "ip_address": _get_ip(request),
     })

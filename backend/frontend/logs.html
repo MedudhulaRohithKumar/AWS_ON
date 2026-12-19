@@ -64,7 +64,7 @@
         <a class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-text-secondary hover:bg-surface-container hover:text-text-primary transition-colors" href="dashboard.html"><span class="material-symbols-outlined text-[18px]">grid_view</span><span>Overview</span></a>
         <a class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-text-secondary hover:bg-surface-container hover:text-text-primary transition-colors" href="servers.html"><span class="material-symbols-outlined text-[18px]">dns</span><span>UAT &amp; Dev Servers</span></a>
         <a class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-text-secondary hover:bg-surface-container hover:text-text-primary transition-colors" href="pipelines.html"><span class="material-symbols-outlined text-[18px]">alt_route</span><span>Pipelines</span></a>
-        <a class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-text-secondary hover:bg-surface-container hover:text-text-primary transition-colors" href="workflows.html"><span class="material-symbols-outlined text-[18px]">view_kanban</span><span>Workflows/Jira</span></a>
+        <a class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-text-secondary hover:bg-surface-container hover:text-text-primary transition-colors" href="workflows.html"><span class="material-symbols-outlined text-[18px]">view_kanban</span><span>Team Workflows</span></a>
         <a class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-text-secondary hover:bg-surface-container hover:text-text-primary transition-colors" href="ai-doctor.html"><span class="material-symbols-outlined text-[18px]">smart_toy</span><span>AI Bot</span></a>
         <a aria-current="page" class="flex items-center gap-2.5 px-3 py-2 rounded-lg bg-primary text-on-primary font-medium" href="logs.html"><span class="material-symbols-outlined text-[18px]">terminal</span><span>Logs</span></a>
         <a class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-text-secondary hover:bg-surface-container hover:text-text-primary transition-colors" href="settings.html"><span class="material-symbols-outlined text-[18px]">tune</span><span>Settings</span></a>
@@ -104,14 +104,27 @@
     </header>
 
     <main class="flex-1 p-6 max-w-7xl w-full mx-auto space-y-5">
-      <section class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <!-- Application-wise ELK Redirect Hub -->
+      <section class="bg-surface border border-border rounded-xl p-5 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div class="font-mono-tech text-[11px] uppercase tracking-wider text-accent font-semibold mb-0.5">APPLICATION-WISE LOG REDIRECTS</div>
+            <h1 class="font-display text-[22px] font-semibold tracking-tight text-text-primary">ELK &amp; Kibana App Launcher</h1>
+            <p class="text-[13px] text-text-secondary">Save each application's ELK URL by environment and jump straight to its logs in one click.</p>
+          </div>
+          <button type="button" id="openAddElkBtn" class="px-4 py-2 bg-primary hover:bg-primary-hover text-on-primary rounded-lg text-[13px] font-semibold cursor-pointer shrink-0">+ Add ELK URL</button>
+        </div>
+        <div id="elkLinksGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+      </section>
+
+      <section class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-2">
         <div>
           <div class="font-mono-tech text-[11px] uppercase tracking-wider text-text-muted mb-1 flex items-center gap-2">
             <span>CLUSTER TELEMETRY</span>
             <span>·</span>
             <span id="logsStreamRate" class="text-success font-semibold">STREAMING 482 LINES/SEC</span>
           </div>
-          <h1 class="font-display text-[26px] font-medium tracking-tight text-text-primary">Logs Explorer &amp; Stream Inspector</h1>
+          <h2 class="font-display text-[20px] font-medium tracking-tight text-text-primary">Live Stream Inspector</h2>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <button type="button" id="liveTailToggleBtn" class="px-3 py-1.5 bg-surface border border-border rounded-lg text-[12.5px] font-medium text-text-primary inline-flex items-center gap-1.5 cursor-pointer">
@@ -215,6 +228,52 @@
         <div class="flex justify-end gap-2 pt-3 border-t border-border-subtle">
           <button type="button" data-close-modal="injectLogModal" class="px-4 py-2 bg-surface border border-border rounded-lg text-[13px] cursor-pointer">Cancel</button>
           <button type="submit" class="px-4 py-2 bg-primary text-on-primary rounded-lg text-[13px] font-medium cursor-pointer">Ingest Event</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Add / Edit ELK URL Modal -->
+  <div id="elkLinkModal" class="op-modal-overlay">
+    <div class="op-modal max-w-md p-6">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <div class="font-mono-tech text-[10.5px] uppercase text-text-muted">ELK REDIRECT REGISTRY</div>
+          <h3 id="elkModalTitle" class="font-display text-[19px] font-semibold">Add Application ELK URL</h3>
+        </div>
+        <button type="button" data-close-modal="elkLinkModal" class="w-8 h-8 rounded-lg bg-background border border-border cursor-pointer">✕</button>
+      </div>
+      <form id="elkLinkForm" class="space-y-3">
+        <input type="hidden" id="elkEditId" />
+        <div class="grid grid-cols-3 gap-3">
+          <div class="col-span-2">
+            <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">Application Name</label>
+            <input id="elkAppName" required placeholder="Payments API" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px]" />
+          </div>
+          <div>
+            <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">Env</label>
+            <select id="elkEnv" class="w-full bg-background border border-border rounded-lg px-2 py-2 text-[13px]">
+              <option value="DEV">DEV</option>
+              <option value="UAT" selected>UAT</option>
+              <option value="PROD">PROD</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">ELK / Kibana URL</label>
+          <input id="elkUrl" required type="url" placeholder="https://elk.company.com/app/discover#..." class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px] font-mono-tech" />
+        </div>
+        <div>
+          <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">Index Pattern (Optional)</label>
+          <input id="elkIndex" placeholder="xenon-payments-uat-*" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px] font-mono-tech" />
+        </div>
+        <div>
+          <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">Description</label>
+          <input id="elkDesc" placeholder="What logs live in this index?" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px]" />
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" data-close-modal="elkLinkModal" class="px-4 py-2 bg-surface border border-border rounded-lg text-[13px] cursor-pointer">Cancel</button>
+          <button type="submit" class="px-4 py-2 bg-primary text-on-primary rounded-lg text-[13px] font-semibold cursor-pointer">Save ELK URL</button>
         </div>
       </form>
     </div>

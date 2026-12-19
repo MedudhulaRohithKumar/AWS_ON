@@ -63,21 +63,107 @@ function renderMetricsStrip(m) {
   const fleet = m.fleet_cost || {};
   const ddb = m.dynamodb || {};
   const inbuilt = m.xenon_inbuilt_cost || {};
+  const ce = m.cost_explorer || {};
+  const byEnv = fleet.by_environment || {};
 
-  document.getElementById("ovCwCpu").textContent = `${cw.avg_cpu_pct ?? 28}%`;
-  document.getElementById("ovCwSpec").textContent = `${cw.total_vcpu ?? 42} vCPU · ${cw.total_ram_gb ?? 128} GB`;
-  document.getElementById("ovCwSource").textContent = `${cw.telemetry_source === "aws_cloudwatch_live" ? "AWS CloudWatch Live" : "Local Telemetry"} · ${cw.region || "ap-south-1"}`;
+  const mtdTotal = ce.mtd_total_usd ?? fleet.mtd_estimated_usd ?? 0;
+  const devMtd = fleet.mtd_dev_usd ?? (byEnv.DEV?.mtd_usd || 0);
+  const uatMtd = fleet.mtd_uat_usd ?? (byEnv.UAT?.mtd_usd || 0);
+  const devUatSum = Math.max(0.01, devMtd + uatMtd);
+  const devPct = Math.round((devMtd / devUatSum) * 100);
 
-  document.getElementById("ovFleetSpend").textContent = `$${Math.round(fleet.monthly_actual_spend_usd || 0).toLocaleString()}/mo`;
-  document.getElementById("ovSavingsBadge").textContent = `-$${Math.round(fleet.monthly_savings_usd || 0).toLocaleString()} (${fleet.savings_pct || 42}%)`;
-  document.getElementById("ovCeSource").textContent = `${m.cost_explorer?.source === "aws_cost_explorer_live" ? "Live Cost Explorer" : "AWS ap-south-1 Rate Engine"} (6h cache)`;
+  const elMtd = document.getElementById("ovMtdTotal");
+  if (elMtd) elMtd.textContent = `$${Number(mtdTotal).toFixed(2)}`;
+  const elSav = document.getElementById("ovSavingsBadge");
+  if (elSav) elSav.textContent = `-$${Math.round(fleet.monthly_savings_usd || 0)} (${fleet.savings_pct || 0}%)`;
+  const elCeSrc = document.getElementById("ovCeSource");
+  if (elCeSrc) elCeSrc.textContent = `${ce.source === "aws_cost_explorer_live" ? "Live Cost Explorer" : "AWS ap-south-1 Rate Engine"} · ${ce.period_start || "MTD"}`;
 
-  document.getElementById("ovDdbUsed").textContent = `${Number(ddb.used_mb ?? 0.04).toFixed(2)} MB`;
+  const elDev = document.getElementById("ovDevMtd");
+  const elUat = document.getElementById("ovUatMtd");
+  if (elDev) elDev.textContent = `$${Number(devMtd).toFixed(2)}`;
+  if (elUat) elUat.textContent = `$${Number(uatMtd).toFixed(2)}`;
+  const devBar = document.getElementById("ovDevBar");
+  const uatBar = document.getElementById("ovUatBar");
+  if (devBar) devBar.style.width = `${devPct}%`;
+  if (uatBar) uatBar.style.width = `${100 - devPct}%`;
+  const splitLbl = document.getElementById("ovEnvSplitLabel");
+  if (splitLbl) splitLbl.innerHTML = `<span>DEV (${byEnv.DEV?.nodes ?? 0} nodes · ${devPct}%)</span><span>UAT (${byEnv.UAT?.nodes ?? 0} nodes · ${100 - devPct}%)</span>`;
+
+  const top = cw.top_cpu_server;
+  const elTopPct = document.getElementById("ovTopCpuPct");
+  const elTopEnv = document.getElementById("ovTopCpuEnv");
+  const elTopName = document.getElementById("ovTopCpuName");
+  if (top) {
+    if (elTopPct) elTopPct.textContent = `${top.cpu_pct}%`;
+    if (elTopEnv) elTopEnv.textContent = top.environment || "UAT";
+    if (elTopName) elTopName.textContent = `${top.display_name} · RAM ${top.ram_pct}%`;
+  } else {
+    if (elTopPct) elTopPct.textContent = "0%";
+    if (elTopName) elTopName.textContent = "No running nodes";
+  }
+
+  const elDdb = document.getElementById("ovDdbUsed");
+  if (elDdb) elDdb.textContent = `${Number(ddb.used_mb ?? 0.04).toFixed(2)} MB`;
   const barPct = Math.max(1, Math.min(100, (ddb.free_tier_pct || 0.01) * 100));
-  document.getElementById("ovDdbBar").style.width = `${barPct}%`;
+  const elDdbBar = document.getElementById("ovDdbBar");
+  if (elDdbBar) elDdbBar.style.width = `${barPct}%`;
+  const elInb = document.getElementById("ovInbuiltCost");
+  if (elInb) elInb.textContent = `${Number(inbuilt.monthly_usd ?? 1.32).toFixed(2)}`;
 
-  document.getElementById("ovInbuiltCost").textContent = `$${Number(inbuilt.monthly_usd ?? 1.32).toFixed(2)}`;
-  document.getElementById("ovInbuiltRoi").textContent = `${inbuilt.roi_multiple ?? 1200}x ROI across 8 Lambdas`;
+  // CPU Leaderboard
+  const badge = document.getElementById("ovCwCpuBadge");
+  if (badge) badge.textContent = `Fleet avg: ${cw.avg_cpu_pct ?? 0}% · ${cw.total_vcpu ?? 0} vCPU`;
+  const lb = document.getElementById("ovCpuLeaderboard");
+  if (lb) {
+    const list = cw.cpu_leaderboard || [];
+    lb.innerHTML = list.length ? list.map((s, idx) => {
+      const hot = s.cpu_pct >= 65;
+      const barCol = hot ? "bg-secondary" : (s.cpu_pct >= 40 ? "bg-accent" : "bg-primary");
+      return `
+        <div class="flex items-center gap-3">
+          <span class="font-mono-tech text-[11px] text-text-muted w-4">#${idx + 1}</span>
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center justify-between text-[12px] mb-1">
+              <span class="font-medium text-text-primary truncate">${escapeHtml(s.display_name)} <span class="font-mono-tech text-[10px] text-text-muted">(${escapeHtml(s.environment)} · ${escapeHtml(s.type)})</span></span>
+              <span class="font-mono-tech font-semibold ${hot ? "text-secondary" : "text-text-primary"}">${s.cpu_pct}% CPU</span>
+            </div>
+            <div class="w-full h-1.5 bg-surface-container rounded-full overflow-hidden">
+              <div class="${barCol} h-full rounded-full" style="width:${Math.min(100, s.cpu_pct)}%"></div>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join("") : '<div class="text-[12.5px] text-text-muted py-3">All instances hibernated</div>';
+  }
+
+  // Env Spend Breakdown
+  const proj = document.getElementById("ovProjectedMonth");
+  if (proj) proj.textContent = `Proj: $${Math.round(fleet.monthly_actual_spend_usd || 0)}/mo`;
+  const envList = document.getElementById("ovEnvCostList");
+  if (envList) {
+    const rows = [
+      { key: "UAT", color: "bg-primary", label: "UAT Environment" },
+      { key: "DEV", color: "bg-accent", label: "DEV Environment" },
+      { key: "PREVIEW", color: "bg-success", label: "Preview / Ephemeral" },
+      { key: "PROD", color: "bg-secondary", label: "Production" },
+    ];
+    envList.innerHTML = rows.map((r) => {
+      const d = byEnv[r.key] || { nodes: 0, mtd_usd: 0, share_pct: 0, monthly_projected_usd: 0 };
+      if (d.nodes === 0 && r.key === "PROD") return "";
+      return `
+        <div>
+          <div class="flex items-center justify-between text-[12px] mb-1">
+            <span class="font-medium text-text-primary">${r.label} <span class="font-mono-tech text-[10px] text-text-muted">(${d.nodes})</span></span>
+            <span class="font-mono-tech font-semibold text-text-primary">$${Number(d.mtd_usd).toFixed(2)} <span class="text-text-muted font-normal">MTD</span></span>
+          </div>
+          <div class="w-full h-1.5 bg-surface-container rounded-full overflow-hidden">
+            <div class="${r.color} h-full rounded-full" style="width:${Math.max(2, d.share_pct)}%"></div>
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
 }
 
 function renderSentinelBanner(incidents) {

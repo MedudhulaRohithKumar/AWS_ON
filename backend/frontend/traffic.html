@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta content="width=device-width, initial-scale=1.0" name="viewport" />
+  <title>Xenon — WAF &amp; CloudFront Traffic</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="alternate icon" href="/favicon.ico" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script id="tailwind-config">
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            primary: '#272727', 'on-primary': '#ffffff', 'primary-hover': '#3f3f46',
+            secondary: '#c8153d', accent: '#2563eb', neutral: '#f7f7f8', surface: '#ffffff',
+            'on-surface': '#272727', 'on-surface-variant': '#6d6d6d', 'surface-container': '#ededf0',
+            background: '#f7f7f8', 'text-primary': '#272727', 'text-secondary': '#6d6d6d',
+            'text-muted': '#59595e', border: '#e8e8ea', outline: '#d4d4d8',
+            'border-subtle': '#f0f0f2', success: '#0f7a36',
+          }
+        }
+      }
+    };
+  </script>
+  <link rel="stylesheet" href="css/xenon.css" />
+</head>
+<body class="bg-background text-text-primary antialiased min-h-screen">
+  <aside id="opSidebar" class="fixed left-0 top-0 h-full w-60 bg-surface border-r border-border z-50 flex flex-col justify-between py-4">
+    <div>
+      <a href="index.html" class="px-5 pb-4 mb-3 border-b border-border-subtle flex items-center gap-2">
+        <svg class="w-5 h-5 text-text-primary shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+          <circle cx="5" cy="5" r="2"></circle><circle cx="19" cy="5" r="2"></circle>
+          <circle cx="5" cy="19" r="2"></circle><circle cx="19" cy="19" r="2"></circle>
+          <circle cx="12" cy="12" r="2.2" fill="#c8153d" stroke="#c8153d"></circle>
+          <path d="M6.6 6.6L10.3 10.3M17.4 6.6L13.7 10.3M6.6 17.4L10.3 13.7M17.4 17.4L13.7 13.7"></path>
+        </svg>
+        <span class="font-display font-semibold text-[16px] tracking-tight text-text-primary">xenon</span>
+        <span class="font-mono-tech text-[9px] font-semibold uppercase px-1.5 py-0.5 rounded bg-primary text-on-primary">BETA</span>
+      </a>
+      <div class="px-4 mb-4">
+        <button type="button" id="opClusterBtn" class="w-full bg-background border border-border rounded-lg px-3 py-1.5 flex items-center justify-between text-[11.5px] font-mono-tech cursor-pointer hover:border-outline">
+          <div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-success"></span><span id="opClusterLabel" class="text-text-primary font-medium">CLUSTER AP-SOUTH</span></div>
+          <span class="material-symbols-outlined text-[15px] text-text-muted">unfold_more</span>
+        </button>
+      </div>
+      <nav class="px-3 space-y-0.5 text-[13.5px]"></nav>
+    </div>
+    <div class="px-4">
+      <div class="bg-background border border-border rounded-lg p-3 flex items-center justify-between text-[12px]">
+        <div class="flex items-center gap-1.5 font-medium text-text-primary"><span class="material-symbols-outlined text-[16px] text-text-secondary">bolt</span><span>Server Power</span></div>
+        <span id="opSidebarPowerPct" class="font-mono-tech text-[11px] font-semibold text-success">99.98%</span>
+      </div>
+    </div>
+  </aside>
+
+  <div class="pl-60 op-main-shell flex flex-col min-h-screen">
+    <header class="sticky top-0 h-14 bg-surface/90 backdrop-blur-md border-b border-border z-40 px-6 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <button id="xnSidebarToggleBtn" type="button" title="Toggle 3D Sidebar ([)" class="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-lg border border-border bg-background hover:bg-surface-container text-text-primary cursor-pointer" aria-label="Toggle 3D Sidebar"><span class="material-symbols-outlined xn-toggle-icon text-[18px]">menu_open</span></button>
+        <button id="opMobileMenuBtn" type="button" class="lg:hidden p-1.5 rounded-lg border border-border bg-background text-text-primary cursor-pointer"><span class="material-symbols-outlined text-[18px]">menu</span></button>
+        <div class="flex items-center gap-1.5 bg-background border border-border rounded-lg px-2.5 py-1 text-[12px]">
+          <span class="font-mono-tech text-text-muted">ENV:</span>
+          <select id="opEnvSelect" class="bg-transparent font-medium text-text-primary focus:outline-none cursor-pointer"><option value="Staging-UAT">Staging-UAT</option><option value="Production">Production</option></select>
+        </div>
+        <div class="hidden md:flex items-center gap-2 bg-background border border-border rounded-lg px-3 py-1.5 w-72">
+          <span class="material-symbols-outlined text-[16px] text-text-muted">search</span>
+          <input id="opGlobalSearch" class="bg-transparent text-[13px] text-text-primary placeholder-text-muted focus:outline-none w-full" placeholder="Search nodes, tickets, repos..." type="text" />
+        </div>
+      </div>
+      <div class="flex items-center gap-4">
+        <button id="opNotifBtn" type="button" class="relative text-text-secondary hover:text-text-primary cursor-pointer"><span class="material-symbols-outlined text-[20px]">notifications</span><span id="opNotifDot" class="absolute top-0 right-0 w-2 h-2 bg-secondary rounded-full"></span></button>
+        <div id="opUserMenuBtn" class="flex items-center gap-2.5 pl-3 border-l border-border">
+          <div data-op-user-initials class="w-7 h-7 rounded-full bg-primary text-on-primary font-mono-tech text-[11px] font-semibold flex items-center justify-center shrink-0">RK</div>
+          <div class="hidden lg:flex flex-col leading-tight"><span data-op-user-name class="text-[12.5px] font-medium text-text-primary">User</span><span data-op-user-title class="font-mono-tech text-[10px] text-text-muted">Engineer</span></div>
+        </div>
+      </div>
+    </header>
+
+    <main class="flex-1 p-6 max-w-7xl w-full mx-auto space-y-6">
+      <section class="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+        <div>
+          <div class="font-mono-tech text-[11px] uppercase tracking-wider text-secondary font-semibold mb-1">AWS WAFv2 · CLOUDFRONT EDGE TELEMETRY</div>
+          <h1 class="font-display text-[26px] font-semibold tracking-tight text-text-primary">WAF &amp; CloudFront Traffic Radar</h1>
+          <p class="text-[13.5px] text-text-secondary mt-0.5">Paste any application URL to pull Allowed, Blocked, Managed Rule matches, CAPTCHA &amp; Challenge stats plus CloudFront edge metrics.</p>
+        </div>
+        <span id="tfSourceBadge" class="font-mono-tech text-[11px] px-2.5 py-1 rounded-full bg-surface border border-border text-text-secondary self-start lg:self-auto">Ready</span>
+      </section>
+
+      <!-- URL Lookup & Monitor Bar -->
+      <section class="bg-surface border border-border rounded-xl p-5 space-y-4">
+        <form id="tfQueryForm" class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+          <div class="md:col-span-4">
+            <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">Application URL</label>
+            <input id="tfUrlInput" required placeholder="https://builds-uat.shrituljabhavani.org" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px] font-mono-tech focus:outline-none focus:border-primary" />
+          </div>
+          <div class="md:col-span-2">
+            <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">WebACL Name (opt)</label>
+            <input id="tfAclInput" placeholder="xenon-uat-acl" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px] font-mono-tech focus:outline-none focus:border-primary" />
+          </div>
+          <div class="md:col-span-2">
+            <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">CloudFront Dist ID</label>
+            <input id="tfDistInput" placeholder="E12345ABCDEF" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px] font-mono-tech focus:outline-none focus:border-primary" />
+          </div>
+          <div class="md:col-span-1">
+            <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">Scope</label>
+            <select id="tfScopeSelect" class="w-full bg-background border border-border rounded-lg px-2 py-2 text-[12.5px]">
+              <option value="CLOUDFRONT">Edge</option>
+              <option value="REGIONAL">Regional</option>
+            </select>
+          </div>
+          <div class="md:col-span-1">
+            <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">Range</label>
+            <select id="tfRangeSelect" class="w-full bg-background border border-border rounded-lg px-2 py-2 text-[12.5px]">
+              <option value="1h">1h</option>
+              <option value="6h">6h</option>
+              <option value="24h" selected>24h</option>
+              <option value="7d">7d</option>
+            </select>
+          </div>
+          <div class="md:col-span-2 flex gap-2">
+            <button type="submit" class="flex-1 py-2 px-3 bg-primary hover:bg-primary-hover text-on-primary rounded-lg text-[13px] font-medium cursor-pointer">Fetch</button>
+            <button type="button" id="tfSaveMonitorBtn" title="Save URL monitor" class="py-2 px-2.5 bg-surface hover:bg-surface-container border border-border rounded-lg text-text-primary cursor-pointer"><span class="material-symbols-outlined text-[18px] align-middle">bookmark_add</span></button>
+          </div>
+        </form>
+
+        <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-border-subtle">
+          <span class="font-mono-tech text-[10.5px] uppercase text-text-muted mr-1">Saved URLs:</span>
+          <div id="tfMonitorsList" class="flex flex-wrap gap-2"></div>
+        </div>
+      </section>
+
+      <!-- WAF Total Metrics KPI Grid -->
+      <section class="grid grid-cols-2 lg:grid-cols-6 gap-3">
+        <div class="bg-surface border border-border rounded-xl p-4">
+          <div class="font-mono-tech text-[10px] uppercase text-text-muted">TOTAL REQUESTS</div>
+          <div id="tfTotalReq" class="font-display text-[24px] font-semibold mt-0.5">—</div>
+          <div id="tfHostSub" class="font-mono-tech text-[10.5px] text-text-muted truncate">—</div>
+        </div>
+        <div class="bg-surface border border-border rounded-xl p-4">
+          <div class="font-mono-tech text-[10px] uppercase text-success font-semibold">ALLOWED</div>
+          <div id="tfAllowed" class="font-display text-[24px] font-semibold text-success mt-0.5">—</div>
+          <div id="tfAllowedPct" class="font-mono-tech text-[10.5px] text-text-muted">—% pass</div>
+        </div>
+        <div class="bg-surface border border-border rounded-xl p-4">
+          <div class="font-mono-tech text-[10px] uppercase text-secondary font-semibold">BLOCKED</div>
+          <div id="tfBlocked" class="font-display text-[24px] font-semibold text-secondary mt-0.5">—</div>
+          <div id="tfBlockedPct" class="font-mono-tech text-[10.5px] text-text-muted">—% block rate</div>
+        </div>
+        <div class="bg-surface border border-border rounded-xl p-4">
+          <div class="font-mono-tech text-[10px] uppercase text-accent font-semibold">MANAGED RULES</div>
+          <div id="tfManaged" class="font-display text-[24px] font-semibold text-accent mt-0.5">—</div>
+          <div id="tfCounted" class="font-mono-tech text-[10.5px] text-text-muted">— counted</div>
+        </div>
+        <div class="bg-surface border border-border rounded-xl p-4">
+          <div class="font-mono-tech text-[10px] uppercase text-amber-700 font-semibold">CAPTCHA</div>
+          <div id="tfCaptcha" class="font-display text-[24px] font-semibold mt-0.5">—</div>
+          <div id="tfCaptchaSub" class="font-mono-tech text-[10.5px] text-text-muted">— pass / — fail</div>
+        </div>
+        <div class="bg-surface border border-border rounded-xl p-4">
+          <div class="font-mono-tech text-[10px] uppercase text-text-primary font-semibold">CHALLENGES</div>
+          <div id="tfChallenge" class="font-display text-[24px] font-semibold mt-0.5">—</div>
+          <div id="tfChallengeSub" class="font-mono-tech text-[10.5px] text-text-muted">— pass / — fail</div>
+        </div>
+      </section>
+
+      <!-- Timeline Chart + CloudFront Edge Details -->
+      <section class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div class="lg:col-span-7 bg-surface border border-border rounded-xl p-5 flex flex-col">
+          <div class="flex items-center justify-between mb-4">
+            <div>
+              <div class="font-mono-tech text-[10.5px] uppercase text-text-muted">TRAFFIC &amp; WAF ACTIONS</div>
+              <h2 class="font-display text-[17px] font-semibold">Request Volume Over Time</h2>
+            </div>
+            <div class="flex items-center gap-3 text-[11px] font-mono-tech text-text-secondary">
+              <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-primary"></span>Allowed</span>
+              <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-secondary"></span>Blocked</span>
+            </div>
+          </div>
+          <div id="tfChart" class="h-52 flex items-end gap-1.5 pt-4 border-b border-border-subtle"></div>
+          <div id="tfChartLabels" class="flex justify-between mt-2 font-mono-tech text-[10px] text-text-muted"></div>
+        </div>
+
+        <div class="lg:col-span-5 bg-surface border border-border rounded-xl p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <div class="font-mono-tech text-[10.5px] uppercase text-text-muted">CLOUDFRONT DISTRIBUTION</div>
+              <h2 class="font-display text-[17px] font-semibold">Edge Performance &amp; Errors</h2>
+            </div>
+            <span id="tfCfDistId" class="font-mono-tech text-[10.5px] px-2 py-0.5 rounded bg-background border border-border text-text-secondary">—</span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3 font-mono-tech">
+            <div class="bg-background border border-border rounded-lg p-3">
+              <div class="text-[10px] text-text-muted">CACHE HIT RATIO</div>
+              <div id="tfCfCache" class="font-display text-[20px] font-semibold text-success">—%</div>
+            </div>
+            <div class="bg-background border border-border rounded-lg p-3">
+              <div class="text-[10px] text-text-muted">TOTAL ERROR RATE</div>
+              <div id="tfCfErr" class="font-display text-[20px] font-semibold text-secondary">—%</div>
+            </div>
+            <div class="bg-background border border-border rounded-lg p-3">
+              <div class="text-[10px] text-text-muted">DOWNLOADED</div>
+              <div id="tfCfDown" class="font-display text-[18px] font-semibold">— GB</div>
+            </div>
+            <div class="bg-background border border-border rounded-lg p-3">
+              <div class="text-[10px] text-text-muted">UPLOADED</div>
+              <div id="tfCfUp" class="font-display text-[18px] font-semibold">— GB</div>
+            </div>
+          </div>
+
+          <div id="tfCfStatusBars" class="space-y-2 pt-1"></div>
+        </div>
+      </section>
+
+      <!-- Managed Rules Breakdown Table -->
+      <section class="bg-surface border border-border rounded-xl p-5">
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <div class="font-mono-tech text-[10.5px] uppercase text-text-muted">AWS WAFV2 RULE GROUPS</div>
+            <h2 class="font-display text-[17px] font-semibold">Managed Rules &amp; Action Breakdown</h2>
+          </div>
+          <span id="tfAclBadge" class="font-mono-tech text-[11px] px-2 py-0.5 rounded bg-background border border-border text-text-secondary">—</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-[13px]">
+            <thead>
+              <tr class="border-b border-border font-mono-tech text-[10.5px] uppercase text-text-muted">
+                <th class="py-2.5 pr-4">Rule Group</th>
+                <th class="py-2.5 pr-4">Action</th>
+                <th class="py-2.5 pr-4">Matched Hits</th>
+                <th class="py-2.5">Share</th>
+              </tr>
+            </thead>
+            <tbody id="tfRulesBody" class="divide-y divide-border-subtle"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <div id="tfSourceNote" class="text-[12px] font-mono-tech text-text-muted"></div>
+    </main>
+  </div>
+
+  <script src="js/config.js"></script>
+  <script type="module" src="js/traffic.js"></script>
+</body>
+</html>

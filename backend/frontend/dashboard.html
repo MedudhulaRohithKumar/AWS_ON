@@ -83,7 +83,7 @@
         </a>
         <a class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-text-secondary hover:bg-surface-container hover:text-text-primary transition-colors" href="workflows.html">
           <span class="material-symbols-outlined text-[18px]">view_kanban</span>
-          <span>Workflows/Jira</span>
+          <span>Team Workflows</span>
         </a>
         <a class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-text-secondary hover:bg-surface-container hover:text-text-primary transition-colors" href="ai-doctor.html">
           <span class="material-symbols-outlined text-[18px]">smart_toy</span>
@@ -172,41 +172,79 @@
         </div>
       </section>
 
-      <!-- Dynamic AWS Telemetry, Cost & DynamoDB 25 GB Strip (Single Source, Zero Overlap) -->
+      <!-- Dynamic AWS MTD Cost, Dev/UAT Breakdown, Highest CPU Node & DynamoDB Free Tier -->
       <section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div class="bg-surface border border-border rounded-xl p-4">
-          <div class="font-mono-tech text-[10.5px] uppercase tracking-wider text-text-muted mb-1">CLOUDWATCH TELEMETRY</div>
+          <div class="font-mono-tech text-[10.5px] uppercase tracking-wider text-text-muted mb-1">MTD AWS COST</div>
           <div class="flex items-baseline gap-2">
-            <span id="ovCwCpu" class="font-display text-[26px] font-medium text-text-primary">—%</span>
-            <span id="ovCwSpec" class="font-mono-tech text-[11px] text-text-secondary">avg CPU</span>
-          </div>
-          <div id="ovCwSource" class="font-mono-tech text-[11px] text-text-muted mt-1">ap-south-1</div>
-        </div>
-        <div class="bg-surface border border-border rounded-xl p-4">
-          <div class="font-mono-tech text-[10.5px] uppercase tracking-wider text-text-muted mb-1">DYNAMIC AWS FLEET COST</div>
-          <div class="flex items-baseline gap-2">
-            <span id="ovFleetSpend" class="font-display text-[26px] font-medium text-text-primary">$—</span>
+            <span id="ovMtdTotal" class="font-display text-[28px] font-semibold text-text-primary">$—</span>
             <span id="ovSavingsBadge" class="font-mono-tech text-[11px] text-success font-semibold">saving $—</span>
           </div>
           <div id="ovCeSource" class="font-mono-tech text-[11px] text-text-muted mt-1">6h cached Cost Explorer</div>
         </div>
         <div class="bg-surface border border-border rounded-xl p-4">
+          <div class="font-mono-tech text-[10.5px] uppercase tracking-wider text-text-muted mb-1">DEV vs UAT COST (MTD)</div>
+          <div class="flex items-baseline gap-2">
+            <span id="ovDevMtd" class="font-display text-[22px] font-semibold text-accent">$—</span>
+            <span class="text-[12px] text-text-muted">/</span>
+            <span id="ovUatMtd" class="font-display text-[22px] font-semibold text-text-primary">$—</span>
+          </div>
+          <div class="w-full bg-surface-container h-2 rounded-full mt-2 overflow-hidden flex">
+            <div id="ovDevBar" class="bg-accent h-full" style="width: 35%"></div>
+            <div id="ovUatBar" class="bg-primary h-full" style="width: 65%"></div>
+          </div>
+          <div id="ovEnvSplitLabel" class="font-mono-tech text-[10.5px] text-text-muted mt-1 flex justify-between">
+            <span>DEV</span><span>UAT</span>
+          </div>
+        </div>
+        <div class="bg-surface border border-border rounded-xl p-4">
+          <div class="font-mono-tech text-[10.5px] uppercase tracking-wider text-secondary font-semibold mb-1">HIGHEST CPU SERVER</div>
+          <div class="flex items-baseline gap-2">
+            <span id="ovTopCpuPct" class="font-display text-[28px] font-semibold text-secondary">—%</span>
+            <span id="ovTopCpuEnv" class="font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-secondary/10 text-secondary font-semibold">UAT</span>
+          </div>
+          <div id="ovTopCpuName" class="font-mono-tech text-[11px] text-text-primary font-medium truncate mt-1">Scanning fleet…</div>
+        </div>
+        <div class="bg-surface border border-border rounded-xl p-4">
           <div class="font-mono-tech text-[10.5px] uppercase tracking-wider text-text-muted mb-1">DYNAMODB 25 GB FREE TIER</div>
           <div class="flex items-baseline gap-2">
-            <span id="ovDdbUsed" class="font-display text-[26px] font-medium text-text-primary">— MB</span>
+            <span id="ovDdbUsed" class="font-display text-[26px] font-semibold text-text-primary">— MB</span>
             <span class="font-mono-tech text-[11px] text-success font-semibold">$0.00 / mo</span>
           </div>
           <div class="w-full bg-surface-container h-1.5 rounded-full mt-2 overflow-hidden">
             <div id="ovDdbBar" class="bg-success h-full rounded-full" style="width: 1%"></div>
           </div>
+          <div id="ovInbuiltRoi" class="font-mono-tech text-[10.5px] text-text-muted mt-1">Serverless bill: $<span id="ovInbuiltCost">—</span>/mo</div>
         </div>
-        <div class="bg-surface border border-border rounded-xl p-4">
-          <div class="font-mono-tech text-[10.5px] uppercase tracking-wider text-text-muted mb-1">INBUILT XENON AWS BILL</div>
-          <div class="flex items-baseline gap-2">
-            <span id="ovInbuiltCost" class="font-display text-[26px] font-medium text-text-primary">$—</span>
-            <span class="text-[12px] text-text-secondary">/ month</span>
+      </section>
+
+      <!-- CPU Leaderboard & Environment Cost Detail Strip -->
+      <section class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div class="lg:col-span-7 bg-surface border border-border rounded-xl p-5">
+          <div class="flex items-center justify-between mb-3">
+            <div>
+              <div class="font-mono-tech text-[10.5px] uppercase tracking-wider text-text-muted">LIVE COMPUTE PRESSURE</div>
+              <h2 class="font-display text-[17px] font-semibold text-text-primary">Top CPU Usage Leaderboard</h2>
+            </div>
+            <span id="ovCwCpuBadge" class="font-mono-tech text-[11px] px-2 py-0.5 rounded bg-background border border-border text-text-secondary">Fleet avg: —%</span>
           </div>
-          <div id="ovInbuiltRoi" class="font-mono-tech text-[11px] text-accent mt-1">8 Lambda microservices</div>
+          <div id="ovCpuLeaderboard" class="space-y-2.5"></div>
+        </div>
+        <div class="lg:col-span-5 bg-surface border border-border rounded-xl p-5 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-3">
+              <div>
+                <div class="font-mono-tech text-[10.5px] uppercase tracking-wider text-text-muted">ENVIRONMENT FINOPS</div>
+                <h2 class="font-display text-[17px] font-semibold text-text-primary">Spend by Environment (MTD)</h2>
+              </div>
+              <span id="ovProjectedMonth" class="font-mono-tech text-[11px] text-text-secondary">Proj: $—/mo</span>
+            </div>
+            <div id="ovEnvCostList" class="space-y-2.5"></div>
+          </div>
+          <div class="mt-4 pt-3 border-t border-border-subtle flex items-center justify-between text-[12px]">
+            <a href="traffic.html" class="font-medium text-accent hover:underline inline-flex items-center gap-1"><span class="material-symbols-outlined text-[15px]">shield</span>WAF &amp; CloudFront →</a>
+            <a href="codecommit.html" class="font-medium text-text-primary hover:underline inline-flex items-center gap-1"><span class="material-symbols-outlined text-[15px]">merge</span>CodeCommit MRs →</a>
+          </div>
         </div>
       </section>
 
@@ -266,7 +304,7 @@
         <div id="overviewFleetGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4"></div>
       </section>
 
-      <!-- Two-Column Split: CI/CD Pipelines + Jira Sprint Sync -->
+      <!-- Two-Column Split: CI/CD Pipelines + Team Workflows -->
       <section class="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div class="lg:col-span-7 bg-surface border border-border rounded-xl p-5 flex flex-col justify-between">
           <div>
@@ -290,16 +328,16 @@
           <div>
             <div class="flex items-center justify-between mb-4">
               <div>
-                <div class="font-mono-tech text-[10.5px] uppercase tracking-wider text-text-muted">WORKFLOW SYNC</div>
-                <h2 class="font-display text-[17px] font-semibold text-text-primary">Jira Sprint Sync</h2>
+                <div class="font-mono-tech text-[10.5px] uppercase tracking-wider text-text-muted">6-TEAM RELEASE FLOW</div>
+                <h2 class="font-display text-[17px] font-semibold text-text-primary">Team Workflows</h2>
               </div>
-              <span id="overviewSprintBadge" class="font-mono-tech text-[11px] px-2 py-0.5 rounded bg-background border border-border text-text-secondary">Sprint 24-B</span>
+              <span id="overviewSprintBadge" class="font-mono-tech text-[11px] px-2 py-0.5 rounded bg-background border border-border text-text-secondary">Release 24-B</span>
             </div>
             <div id="overviewIssuesList" class="space-y-2.5"></div>
           </div>
 
           <button type="button" id="openNewIssueBtn" class="mt-4 w-full py-2 bg-background hover:bg-surface-container border border-border rounded-lg text-[12.5px] font-medium text-text-primary cursor-pointer">
-            + Create New Sprint Issue
+            + Create Build Ticket
           </button>
         </div>
       </section>
@@ -364,7 +402,7 @@
     <div class="op-modal max-w-md p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
-          <div class="font-mono-tech text-[10.5px] uppercase tracking-wider text-text-muted">JIRA SPRINT SYNC</div>
+          <div class="font-mono-tech text-[10.5px] uppercase tracking-wider text-text-muted">TEAM WORKFLOWS</div>
           <h3 class="font-display text-[19px] font-semibold text-text-primary">Create Sprint Issue</h3>
         </div>
         <button type="button" data-close-modal="newIssueModal" class="w-8 h-8 rounded-lg bg-background border border-border text-text-secondary hover:text-text-primary cursor-pointer">✕</button>

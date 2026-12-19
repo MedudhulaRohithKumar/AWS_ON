@@ -314,3 +314,107 @@ document.getElementById("liveTailToggleBtn").addEventListener("click", () => {
 
 loadLogs();
 startLiveTail();
+
+// ─── Application-wise ELK Redirect Hub ──────────────────────────────────────
+let elkLinks = [];
+
+async function loadElkLinks() {
+  const grid = document.getElementById("elkLinksGrid");
+  if (!grid) return;
+  try {
+    const res = await api.get("/api/logs/elk-links");
+    elkLinks = res.links || [];
+    if (!elkLinks.length) {
+      grid.innerHTML = `<div class="col-span-full text-[13px] text-text-muted py-4">No ELK URLs configured yet. Click "+ Add ELK URL" to register an app.</div>`;
+      return;
+    }
+    grid.innerHTML = elkLinks.map((l) => {
+      const envCls = l.environment === "PROD"
+        ? "bg-secondary/10 text-secondary"
+        : (l.environment === "UAT" ? "bg-primary/10 text-text-primary" : "bg-accent/10 text-accent");
+      return `
+        <div class="bg-background border border-border rounded-xl p-4 flex flex-col justify-between gap-3">
+          <div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-display font-semibold text-[15px] text-text-primary truncate">${escapeHtml(l.app_name)}</span>
+              <span class="font-mono-tech text-[10px] font-semibold px-2 py-0.5 rounded ${envCls}">${escapeHtml(l.environment)}</span>
+            </div>
+            <div class="font-mono-tech text-[11px] text-text-muted mt-1 truncate">${escapeHtml(l.index_pattern || "—")}</div>
+            ${l.description ? `<p class="text-[12px] text-text-secondary mt-1.5 line-clamp-2">${escapeHtml(l.description)}</p>` : ""}
+          </div>
+          <div class="flex items-center justify-between gap-2 pt-2 border-t border-border-subtle">
+            <a href="${escapeHtml(l.elk_url)}" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 bg-primary hover:bg-primary-hover text-on-primary rounded-lg text-[12px] font-semibold inline-flex items-center gap-1">
+              <span>Open in ELK</span>
+              <span class="material-symbols-outlined text-[14px]">open_in_new</span>
+            </a>
+            <div class="flex items-center gap-2 text-[11.5px] font-mono-tech">
+              <button type="button" data-edit-elk="${escapeHtml(l.id)}" class="text-text-secondary hover:text-text-primary cursor-pointer">Edit</button>
+              <button type="button" data-del-elk="${escapeHtml(l.id)}" class="text-secondary hover:underline cursor-pointer">Del</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    grid.querySelectorAll("[data-edit-elk]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const l = elkLinks.find((x) => x.id === btn.dataset.editElk);
+        if (!l) return;
+        document.getElementById("elkModalTitle").textContent = "Edit Application ELK URL";
+        document.getElementById("elkEditId").value = l.id;
+        document.getElementById("elkAppName").value = l.app_name;
+        document.getElementById("elkEnv").value = l.environment;
+        document.getElementById("elkUrl").value = l.elk_url;
+        document.getElementById("elkIndex").value = l.index_pattern || "";
+        document.getElementById("elkDesc").value = l.description || "";
+        openModal("elkLinkModal");
+      });
+    });
+
+    grid.querySelectorAll("[data-del-elk]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          await api.delete(`/api/logs/elk-links/${encodeURIComponent(btn.dataset.delElk)}`);
+          showToast("Removed ELK link", "success");
+          loadElkLinks();
+        } catch (err) { showToast(err.message, "error"); }
+      });
+    });
+  } catch (err) {
+    showToast(err.message || "Failed to load ELK URLs", "error");
+  }
+}
+
+document.getElementById("openAddElkBtn")?.addEventListener("click", () => {
+  document.getElementById("elkModalTitle").textContent = "Add Application ELK URL";
+  document.getElementById("elkEditId").value = "";
+  document.getElementById("elkLinkForm").reset();
+  openModal("elkLinkModal");
+});
+document.querySelectorAll("[data-close-modal='elkLinkModal']").forEach((btn) => {
+  btn.addEventListener("click", () => closeModal("elkLinkModal"));
+});
+document.getElementById("elkLinkForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const editId = document.getElementById("elkEditId").value.trim();
+  const payload = {
+    app_name: document.getElementById("elkAppName").value.trim(),
+    environment: document.getElementById("elkEnv").value,
+    elk_url: document.getElementById("elkUrl").value.trim(),
+    index_pattern: document.getElementById("elkIndex").value.trim(),
+    description: document.getElementById("elkDesc").value.trim(),
+  };
+  try {
+    if (editId) {
+      await api.put(`/api/logs/elk-links/${encodeURIComponent(editId)}`, payload);
+      showToast("Updated ELK link", "success");
+    } else {
+      await api.post("/api/logs/elk-links", payload);
+      showToast("Added ELK link!", "success");
+    }
+    closeModal("elkLinkModal");
+    loadElkLinks();
+  } catch (err) { showToast(err.message, "error"); }
+});
+
+loadElkLinks();

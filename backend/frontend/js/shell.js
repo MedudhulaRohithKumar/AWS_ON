@@ -31,13 +31,39 @@ const CLUSTERS = [
 ];
 
 const SIDEBAR_STATE_KEY = "xenon_sidebar_collapsed";
+const NAV_ITEMS = [
+  { href: "dashboard.html", icon: "grid_view", label: "Overview", page: "overview", perm: null },
+  { href: "servers.html", icon: "dns", label: "Servers & RDS", page: "servers", perm: "servers.view" },
+  { href: "pipelines.html", icon: "rocket_launch", label: "Builds", page: "pipelines", perm: "pipelines.view" },
+  { href: "traffic.html", icon: "shield", label: "WAF & CloudFront", page: "traffic", perm: "traffic.view" },
+  { href: "codecommit.html", icon: "merge", label: "CodeCommit", page: "codecommit", perm: "codecommit.view" },
+  { href: "workflows.html", icon: "groups", label: "Team Workflows", page: "workflows", perm: "workflows.view" },
+  { href: "ai-doctor.html", icon: "smart_toy", label: "AI Bot", page: "ai-doctor", perm: "ai_doctor.view" },
+  { href: "logs.html", icon: "terminal", label: "Logs & ELK", page: "logs", perm: "logs.view" },
+  { href: "settings.html", icon: "tune", label: "Settings", page: "settings", perm: null },
+];
 const NAV_PERM_BY_HREF = {
   "servers.html": "servers.view",
   "pipelines.html": "pipelines.view",
+  "traffic.html": "traffic.view",
+  "codecommit.html": "codecommit.view",
   "workflows.html": "workflows.view",
   "ai-doctor.html": "ai_doctor.view",
   "logs.html": "logs.view",
 };
+
+function _syncUnifiedNav(activePage) {
+  const nav = document.querySelector("aside#opSidebar nav");
+  if (!nav) return;
+  const currentFile = (window.location.pathname.split("/").pop() || "dashboard.html").toLowerCase();
+  nav.innerHTML = NAV_ITEMS.map((item) => {
+    const isAct = activePage === item.page || currentFile === item.href;
+    const cls = isAct
+      ? "flex items-center gap-2.5 px-3 py-2 rounded-lg bg-primary text-on-primary font-medium"
+      : "flex items-center gap-2.5 px-3 py-2 rounded-lg text-text-secondary hover:bg-surface-container hover:text-text-primary transition-colors";
+    return `<a ${isAct ? 'aria-current="page"' : ""} class="${cls}" href="${item.href}"><span class="material-symbols-outlined text-[18px]">${item.icon}</span><span>${item.label}</span></a>`;
+  }).join("");
+}
 
 function _applyNavPermissions(user) {
   if (!user) return;
@@ -79,6 +105,7 @@ export async function initShell({
   _applyPersistedSidebarState();
 
   bindAvatarFallbacks();
+  _syncUnifiedNav(activePage);
   _syncUserHeader(getUser());
   _applyNavPermissions(getUser());
   _renderOwnerNavLink(getUser(), activePage);

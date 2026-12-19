@@ -39,7 +39,7 @@ document.querySelectorAll(".op-modal-overlay").forEach((ov) => {
 
 async function loadAllOwnerData() {
   try {
-    const [overview, users, permCat, jobsResp, servers, arch, costSum, auditResp] = await Promise.all([
+    const [overview, users, permCat, jobsResp, servers, arch, costSum, auditResp, mailResp] = await Promise.all([
       api.get("/api/owner/overview"),
       api.get("/api/owner/users"),
       api.get("/api/owner/permissions-catalog"),
@@ -48,6 +48,7 @@ async function loadAllOwnerData() {
       api.get("/api/metrics/architecture"),
       api.get(`/api/metrics/cost-summary?users=${state.costInputs.users}&deploys_per_month=${state.costInputs.deploys}&log_gb=${state.costInputs.logGb}&use_cost_explorer=${state.costInputs.useCe}`),
       api.get("/api/owner/audit?limit=150"),
+      api.get("/api/owner/mail-config"),
     ]);
 
     state.overview = overview;
@@ -59,6 +60,8 @@ async function loadAllOwnerData() {
     state.architecture = arch;
     state.costSummary = costSum;
     state.auditEvents = auditResp?.events || [];
+    state.mailConfig = mailResp?.config || {};
+    state.mailLogs = mailResp?.recent_logs || [];
 
     renderKpis();
     renderCurrentTab();
@@ -303,6 +306,185 @@ function renderCurrentTab() {
         </div>
       </div>
     `;
+    return;
+  }
+
+  if (state.tab === "mail") {
+    const mc = state.mailConfig || {};
+    const te = mc.team_emails || {};
+    const ev = mc.events || {};
+    const teamFields = [
+      ["dev", "Dev Team"],
+      ["qa", "QA Team"],
+      ["db", "DB Team"],
+      ["devops", "DevOps Team"],
+      ["ai", "AI Team"],
+      ["cybersec", "Cyber Security"],
+    ];
+    const eventFlags = [
+      ["mr_created", "MR Raised"],
+      ["mr_approved", "MR Approved"],
+      ["mr_rejected", "MR Rejected"],
+      ["pipeline_started", "CodePipeline / Build Started"],
+      ["build_completed", "Build Result (Success/Fail)"],
+      ["ticket_created", "Workflow Ticket Created"],
+      ["db_change_requested", "DB Gate Requested"],
+      ["db_change_completed", "DB Gate Completed"],
+    ];
+
+    root.innerHTML = `
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <form id="ownMailForm" class="lg:col-span-7 bg-surface border border-border rounded-xl p-6 space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <div class="font-mono-tech text-[10.5px] uppercase text-secondary font-semibold">SUPER ADMIN / OWNER EXCLUSIVE</div>
+              <h2 class="font-display text-[19px] font-semibold">Portal Mail Configuration</h2>
+              <p class="text-[12.5px] text-text-secondary">Controls all CodeCommit MR, DB-gate, and build notification emails across Xenon.</p>
+            </div>
+            <label class="flex items-center gap-2 text-[12.5px] font-medium cursor-pointer">
+              <input id="mcEnabled" type="checkbox" ${mc.enabled !== false ? "checked" : ""} class="w-4 h-4 accent-primary" />
+              <span>Enabled</span>
+            </label>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label class="block font-mono-tech text-[10px] uppercase text-text-muted mb-1">Provider</label>
+              <select id="mcProvider" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px]">
+                <option value="ses" ${mc.provider === "ses" ? "selected" : ""}>AWS SES</option>
+                <option value="smtp" ${mc.provider === "smtp" ? "selected" : ""}>Custom SMTP</option>
+                <option value="log_only" ${mc.provider === "log_only" ? "selected" : ""}>Log Only (Local)</option>
+              </select>
+            </div>
+            <div>
+              <label class="block font-mono-tech text-[10px] uppercase text-text-muted mb-1">Sender Email</label>
+              <input id="mcSender" value="${escapeHtml(mc.sender_email || "noreply@xenon.io")}" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px] font-mono-tech" />
+            </div>
+            <div>
+              <label class="block font-mono-tech text-[10px] uppercase text-text-muted mb-1">Reply-To</label>
+              <input id="mcReplyTo" value="${escapeHtml(mc.reply_to || "")}" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px] font-mono-tech" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-border-subtle">
+            <div class="col-span-2">
+              <label class="block font-mono-tech text-[10px] uppercase text-text-muted mb-1">SMTP Host (if SMTP)</label>
+              <input id="mcSmtpHost" value="${escapeHtml(mc.smtp_host || "")}" placeholder="smtp.gmail.com" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[12.5px] font-mono-tech" />
+            </div>
+            <div>
+              <label class="block font-mono-tech text-[10px] uppercase text-text-muted mb-1">Port</label>
+              <input id="mcSmtpPort" type="number" value="${Number(mc.smtp_port || 587)}" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[12.5px] font-mono-tech" />
+            </div>
+            <div>
+              <label class="block font-mono-tech text-[10px] uppercase text-text-muted mb-1">SMTP User</label>
+              <input id="mcSmtpUser" value="${escapeHtml(mc.smtp_user || "")}" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[12.5px] font-mono-tech" />
+            </div>
+          </div>
+          <div>
+            <label class="block font-mono-tech text-[10px] uppercase text-text-muted mb-1">SMTP Password / App Password</label>
+            <input id="mcSmtpPass" type="password" value="" placeholder="${mc.smtp_password_set ? "•••••••• (leave blank to keep)" : "Enter SMTP password"}" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[12.5px] font-mono-tech" />
+          </div>
+
+          <div class="pt-2 border-t border-border-subtle">
+            <label class="block font-mono-tech text-[10px] uppercase text-text-muted mb-1">Global Build &amp; Release Recipients (comma-separated)</label>
+            <input id="mcRecipients" value="${escapeHtml((mc.recipients || []).join(", "))}" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[12.5px] font-mono-tech" />
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            ${teamFields.map(([k, lbl]) => `
+              <div>
+                <label class="block font-mono-tech text-[10px] uppercase text-text-muted mb-1">${lbl} Emails</label>
+                <input data-team-mail="${k}" value="${escapeHtml((te[k] || []).join(", "))}" class="w-full bg-background border border-border rounded-lg px-3 py-1.5 text-[12px] font-mono-tech" />
+              </div>
+            `).join("")}
+          </div>
+
+          <div class="pt-2 border-t border-border-subtle">
+            <div class="font-mono-tech text-[10px] uppercase text-text-muted mb-2">Trigger Emails On Events</div>
+            <div class="grid grid-cols-2 gap-2 text-[12px]">
+              ${eventFlags.map(([ek, elbl]) => `
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" data-mc-event="${ek}" ${ev[ek] !== false ? "checked" : ""} class="w-3.5 h-3.5 accent-primary" />
+                  <span>${elbl}</span>
+                </label>
+              `).join("")}
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-border-subtle">
+            <div class="flex items-center gap-2">
+              <input id="mcTestRecipient" placeholder="Test email (optional)" class="bg-background border border-border rounded-lg px-3 py-1.5 text-[12px] font-mono-tech w-48" />
+              <button type="button" id="mcSendTestBtn" class="px-3 py-1.5 bg-surface hover:bg-surface-container border border-border rounded-lg text-[12.5px] font-medium cursor-pointer">Send Test</button>
+            </div>
+            <button type="submit" class="px-4 py-2 bg-primary hover:bg-primary-hover text-on-primary rounded-lg text-[13px] font-semibold cursor-pointer">Save Mail Config</button>
+          </div>
+        </form>
+
+        <div class="lg:col-span-5 bg-surface border border-border rounded-xl p-5 space-y-3">
+          <div>
+            <div class="font-mono-tech text-[10.5px] uppercase text-text-muted">7-DAY TTL DISPATCH HISTORY</div>
+            <h2 class="font-display text-[17px] font-semibold">Recent Email Notifications</h2>
+          </div>
+          <div class="space-y-2 max-h-[560px] overflow-y-auto">
+            ${(state.mailLogs || []).map((ml) => `
+              <div class="bg-background border border-border rounded-lg p-3 space-y-1">
+                <div class="flex items-center justify-between text-[10.5px] font-mono-tech">
+                  <span class="font-semibold text-accent">${escapeHtml(ml.event_type || "email")}</span>
+                  <span class="px-1.5 py-0.5 rounded ${String(ml.status).includes("error") ? "bg-secondary/10 text-secondary" : "bg-success/10 text-success"}">${escapeHtml(ml.status || "logged")}</span>
+                </div>
+                <div class="text-[12.5px] font-semibold text-text-primary">${escapeHtml(ml.subject || "")}</div>
+                <div class="font-mono-tech text-[10.5px] text-text-muted truncate">To: ${escapeHtml((ml.recipients || []).join(", "))}</div>
+                <div class="font-mono-tech text-[10px] text-text-muted">${escapeHtml(formatDate(ml.sent_at))}</div>
+              </div>
+            `).join("") || `<div class="text-[12.5px] text-text-muted py-6 text-center">No emails dispatched yet. Save config or click Send Test.</div>`}
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("ownMailForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const splitEmails = (v) => String(v || "").split(",").map((s) => s.trim()).filter(Boolean);
+      const team_emails = {};
+      document.querySelectorAll("[data-team-mail]").forEach((inp) => {
+        team_emails[inp.dataset.teamMail] = splitEmails(inp.value);
+      });
+      const events = {};
+      document.querySelectorAll("[data-mc-event]").forEach((cb) => {
+        events[cb.dataset.mcEvent] = cb.checked;
+      });
+      const payload = {
+        enabled: document.getElementById("mcEnabled").checked,
+        provider: document.getElementById("mcProvider").value,
+        sender_email: document.getElementById("mcSender").value.trim(),
+        reply_to: document.getElementById("mcReplyTo").value.trim(),
+        smtp_host: document.getElementById("mcSmtpHost").value.trim(),
+        smtp_port: Number(document.getElementById("mcSmtpPort").value || 587),
+        smtp_user: document.getElementById("mcSmtpUser").value.trim(),
+        recipients: splitEmails(document.getElementById("mcRecipients").value),
+        team_emails,
+        events,
+      };
+      const pw = document.getElementById("mcSmtpPass").value;
+      if (pw) payload.smtp_password = pw;
+      try {
+        const res = await api.put("/api/owner/mail-config", payload);
+        state.mailConfig = res.config || payload;
+        showToast("Mail configuration saved (Super Admin)", "success");
+        renderCurrentTab();
+      } catch (err) { showToast(err.message, "error"); }
+    });
+
+    document.getElementById("mcSendTestBtn")?.addEventListener("click", async () => {
+      try {
+        const rec = document.getElementById("mcTestRecipient").value.trim();
+        const res = await api.post("/api/owner/mail-config/test", { recipient: rec || null });
+        showToast(`Test email dispatched (${res.status}) to ${(res.recipients || []).length} recipient(s)`, "success");
+        const refreshed = await api.get("/api/owner/mail-config");
+        state.mailLogs = refreshed.recent_logs || [];
+        renderCurrentTab();
+      } catch (err) { showToast(err.message, "error"); }
+    });
     return;
   }
 

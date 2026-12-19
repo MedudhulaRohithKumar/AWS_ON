@@ -29,6 +29,7 @@ from routers import (
     admin,
     ai_doctor,
     auth,
+    codecommit,
     extensions,
     logs,
     metrics,
@@ -36,6 +37,7 @@ from routers import (
     pipelines,
     servers,
     settings,
+    traffic,
     workflows,
 )
 from services.auth_service import JWT_SECRET
@@ -97,6 +99,8 @@ app.include_router(extensions.router)
 app.include_router(admin.router)
 app.include_router(pipelines.router)
 app.include_router(workflows.router)
+app.include_router(traffic.router)
+app.include_router(codecommit.router)
 app.include_router(ai_doctor.router)
 app.include_router(logs.router)
 app.include_router(metrics.router)
@@ -114,7 +118,7 @@ async def health():
         "status": "ok",
         "service": "Xenon",
         "version": "3.0.0",
-        "microservices": 8,
+        "microservices": 10,
     }
 
 

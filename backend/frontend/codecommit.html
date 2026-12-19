@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta content="width=device-width, initial-scale=1.0" name="viewport" />
+  <title>Xenon — CodeCommit &amp; CodePipeline</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="alternate icon" href="/favicon.ico" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script id="tailwind-config">
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            primary: '#272727', 'on-primary': '#ffffff', 'primary-hover': '#3f3f46',
+            secondary: '#c8153d', accent: '#2563eb', neutral: '#f7f7f8', surface: '#ffffff',
+            'on-surface': '#272727', 'on-surface-variant': '#6d6d6d', 'surface-container': '#ededf0',
+            background: '#f7f7f8', 'text-primary': '#272727', 'text-secondary': '#6d6d6d',
+            'text-muted': '#59595e', border: '#e8e8ea', outline: '#d4d4d8',
+            'border-subtle': '#f0f0f2', success: '#0f7a36',
+          }
+        }
+      }
+    };
+  </script>
+  <link rel="stylesheet" href="css/xenon.css" />
+</head>
+<body class="bg-background text-text-primary antialiased min-h-screen">
+  <aside id="opSidebar" class="fixed left-0 top-0 h-full w-60 bg-surface border-r border-border z-50 flex flex-col justify-between py-4">
+    <div>
+      <a href="index.html" class="px-5 pb-4 mb-3 border-b border-border-subtle flex items-center gap-2">
+        <svg class="w-5 h-5 text-text-primary shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+          <circle cx="5" cy="5" r="2"></circle><circle cx="19" cy="5" r="2"></circle>
+          <circle cx="5" cy="19" r="2"></circle><circle cx="19" cy="19" r="2"></circle>
+          <circle cx="12" cy="12" r="2.2" fill="#c8153d" stroke="#c8153d"></circle>
+          <path d="M6.6 6.6L10.3 10.3M17.4 6.6L13.7 10.3M6.6 17.4L10.3 13.7M17.4 17.4L13.7 13.7"></path>
+        </svg>
+        <span class="font-display font-semibold text-[16px] tracking-tight text-text-primary">xenon</span>
+        <span class="font-mono-tech text-[9px] font-semibold uppercase px-1.5 py-0.5 rounded bg-primary text-on-primary">BETA</span>
+      </a>
+      <div class="px-4 mb-4">
+        <button type="button" id="opClusterBtn" class="w-full bg-background border border-border rounded-lg px-3 py-1.5 flex items-center justify-between text-[11.5px] font-mono-tech cursor-pointer hover:border-outline">
+          <div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-success"></span><span id="opClusterLabel" class="text-text-primary font-medium">CLUSTER AP-SOUTH</span></div>
+          <span class="material-symbols-outlined text-[15px] text-text-muted">unfold_more</span>
+        </button>
+      </div>
+      <nav class="px-3 space-y-0.5 text-[13.5px]"></nav>
+    </div>
+    <div class="px-4">
+      <div class="bg-background border border-border rounded-lg p-3 flex items-center justify-between text-[12px]">
+        <div class="flex items-center gap-1.5 font-medium text-text-primary"><span class="material-symbols-outlined text-[16px] text-text-secondary">bolt</span><span>Server Power</span></div>
+        <span id="opSidebarPowerPct" class="font-mono-tech text-[11px] font-semibold text-success">99.98%</span>
+      </div>
+    </div>
+  </aside>
+
+  <div class="pl-60 op-main-shell flex flex-col min-h-screen">
+    <header class="sticky top-0 h-14 bg-surface/90 backdrop-blur-md border-b border-border z-40 px-6 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <button id="xnSidebarToggleBtn" type="button" class="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-lg border border-border bg-background hover:bg-surface-container text-text-primary cursor-pointer"><span class="material-symbols-outlined xn-toggle-icon text-[18px]">menu_open</span></button>
+        <button id="opMobileMenuBtn" type="button" class="lg:hidden p-1.5 rounded-lg border border-border bg-background text-text-primary cursor-pointer"><span class="material-symbols-outlined text-[18px]">menu</span></button>
+        <div class="flex items-center gap-1.5 bg-background border border-border rounded-lg px-2.5 py-1 text-[12px]">
+          <span class="font-mono-tech text-text-muted">ENV:</span>
+          <select id="opEnvSelect" class="bg-transparent font-medium text-text-primary focus:outline-none cursor-pointer"><option value="Staging-UAT">Staging-UAT</option><option value="Production">Production</option></select>
+        </div>
+        <div class="hidden md:flex items-center gap-2 bg-background border border-border rounded-lg px-3 py-1.5 w-72">
+          <span class="material-symbols-outlined text-[16px] text-text-muted">search</span>
+          <input id="opGlobalSearch" class="bg-transparent text-[13px] text-text-primary placeholder-text-muted focus:outline-none w-full" placeholder="Search repos, MRs, pipelines..." type="text" />
+        </div>
+      </div>
+      <div class="flex items-center gap-4">
+        <button id="opNotifBtn" type="button" class="relative text-text-secondary hover:text-text-primary cursor-pointer"><span class="material-symbols-outlined text-[20px]">notifications</span><span id="opNotifDot" class="absolute top-0 right-0 w-2 h-2 bg-secondary rounded-full"></span></button>
+        <div id="opUserMenuBtn" class="flex items-center gap-2.5 pl-3 border-l border-border">
+          <div data-op-user-initials class="w-7 h-7 rounded-full bg-primary text-on-primary font-mono-tech text-[11px] font-semibold flex items-center justify-center shrink-0">RK</div>
+          <div class="hidden lg:flex flex-col leading-tight"><span data-op-user-name class="text-[12.5px] font-medium text-text-primary">User</span><span data-op-user-title class="font-mono-tech text-[10px] text-text-muted">Engineer</span></div>
+        </div>
+      </div>
+    </header>
+
+    <main class="flex-1 p-6 max-w-7xl w-full mx-auto space-y-6">
+      <section class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <div class="font-mono-tech text-[11px] uppercase tracking-wider text-accent font-semibold mb-1">ZERO AWS CONSOLE ACCESS · CODECOMMIT → CODEPIPELINE</div>
+          <h1 class="font-display text-[26px] font-semibold tracking-tight text-text-primary">CodeCommit Merge Requests</h1>
+          <p class="text-[13.5px] text-text-secondary mt-0.5">Devs raise MRs right here. Configured approvers accept → CodePipeline triggers → emails blast automatically via Super Admin mail config.</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" id="ccAddRepoBtn" class="hidden px-3.5 py-2 bg-surface hover:bg-surface-container border border-border rounded-lg text-[13px] font-medium text-text-primary cursor-pointer">+ Add Repo</button>
+          <button type="button" id="ccOpenMrModalBtn" class="px-4 py-2 bg-primary hover:bg-primary-hover text-on-primary rounded-lg text-[13px] font-semibold cursor-pointer">+ Raise Merge Request</button>
+        </div>
+      </section>
+
+      <!-- Repos + Approvers Split -->
+      <section class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div class="lg:col-span-7 bg-surface border border-border rounded-xl p-5">
+          <div class="font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">REGISTERED REPOSITORIES</div>
+          <h2 class="font-display text-[17px] font-semibold mb-3">Repos &amp; Linked CodePipelines</h2>
+          <div id="ccReposGrid" class="space-y-2.5"></div>
+        </div>
+
+        <div class="lg:col-span-5 bg-surface border border-border rounded-xl p-5">
+          <div class="flex items-center justify-between mb-3">
+            <div>
+              <div class="font-mono-tech text-[10.5px] uppercase text-text-muted">DASHBOARD APPROVERS</div>
+              <h2 class="font-display text-[17px] font-semibold">Release Approvers</h2>
+            </div>
+            <button type="button" id="ccAddApproverBtn" class="hidden px-2.5 py-1 bg-background hover:bg-surface-container border border-border rounded-lg text-[12px] font-medium cursor-pointer">+ Add</button>
+          </div>
+          <div id="ccApproversList" class="space-y-2"></div>
+        </div>
+      </section>
+
+      <!-- Merge Requests Queue -->
+      <section class="bg-surface border border-border rounded-xl p-5 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div class="font-mono-tech text-[10.5px] uppercase text-text-muted">APPROVAL &amp; PIPELINE QUEUE</div>
+            <h2 class="font-display text-[17px] font-semibold">Merge Requests</h2>
+          </div>
+          <div class="flex flex-wrap gap-1.5" id="ccStatusTabs">
+            <button data-cc-status="all" class="px-3 py-1 rounded-full bg-primary text-on-primary text-[12px] font-medium cursor-pointer">All</button>
+            <button data-cc-status="awaiting_db" class="px-3 py-1 rounded-full bg-background border border-border text-[12px] font-medium cursor-pointer">Awaiting DB</button>
+            <button data-cc-status="open" class="px-3 py-1 rounded-full bg-background border border-border text-[12px] font-medium cursor-pointer">Ready to Approve</button>
+            <button data-cc-status="merged" class="px-3 py-1 rounded-full bg-background border border-border text-[12px] font-medium cursor-pointer">Merged</button>
+            <button data-cc-status="rejected" class="px-3 py-1 rounded-full bg-background border border-border text-[12px] font-medium cursor-pointer">Rejected</button>
+          </div>
+        </div>
+        <div id="ccMrsList" class="space-y-3"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Raise MR Modal -->
+  <div id="ccMrModal" class="op-modal-overlay">
+    <div class="op-modal max-w-lg p-6">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <div class="font-mono-tech text-[10.5px] uppercase text-text-muted">NO CONSOLE NEEDED</div>
+          <h3 class="font-display text-[19px] font-semibold">Raise CodeCommit Merge Request</h3>
+        </div>
+        <button type="button" data-close-modal="ccMrModal" class="w-8 h-8 rounded-lg bg-background border border-border cursor-pointer">✕</button>
+      </div>
+      <form id="ccMrForm" class="space-y-3">
+        <div>
+          <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">Repository</label>
+          <select id="mrRepo" required class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px]"></select>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">Source Branch</label>
+            <input id="mrSource" required placeholder="feat/checkout-v2" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px] font-mono-tech" />
+          </div>
+          <div>
+            <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">Target Branch</label>
+            <input id="mrTarget" required value="uat" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px] font-mono-tech" />
+          </div>
+        </div>
+        <div>
+          <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">Title</label>
+          <input id="mrTitle" required placeholder="Fix Redis timeout on checkout" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px]" />
+        </div>
+        <div>
+          <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">Description</label>
+          <textarea id="mrDesc" rows="2" placeholder="Summarize the change & testing done" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px]"></textarea>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">Linked Ticket (opt)</label>
+            <input id="mrTicket" placeholder="OPS-434" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px] font-mono-tech" />
+          </div>
+          <label class="flex items-center gap-2 mt-5 text-[12.5px] font-medium cursor-pointer">
+            <input type="checkbox" id="mrRequiresDb" class="w-4 h-4 accent-secondary" />
+            <span>Requires DB change first</span>
+          </label>
+        </div>
+        <div id="mrDbNotesWrap" class="hidden">
+          <label class="block font-mono-tech text-[10.5px] uppercase text-text-muted mb-1">DB Change Notes</label>
+          <input id="mrDbNotes" placeholder="Run migration v4.13 on uat-db before deploy" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px]" />
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" data-close-modal="ccMrModal" class="px-4 py-2 rounded-lg bg-surface border border-border text-[13px] cursor-pointer">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-primary text-on-primary text-[13px] font-semibold cursor-pointer">Submit MR →</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Add Approver Modal -->
+  <div id="ccApproverModal" class="op-modal-overlay">
+    <div class="op-modal max-w-md p-6">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="font-display text-[18px] font-semibold">Add Release Approver</h3>
+        <button type="button" data-close-modal="ccApproverModal" class="w-8 h-8 rounded-lg bg-background border border-border cursor-pointer">✕</button>
+      </div>
+      <form id="ccApproverForm" class="space-y-3">
+        <input id="apUsername" required placeholder="Username (e.g. admin or priya.s)" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px]" />
+        <input id="apDisplay" placeholder="Display Name" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px]" />
+        <input id="apEmail" type="email" placeholder="Notification email" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px]" />
+        <input id="apRole" value="Build Approver" placeholder="Role Label" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px]" />
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" data-close-modal="ccApproverModal" class="px-4 py-2 rounded-lg bg-surface border border-border text-[13px] cursor-pointer">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-primary text-on-primary text-[13px] font-semibold cursor-pointer">Add Approver</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Add Repo Modal -->
+  <div id="ccRepoModal" class="op-modal-overlay">
+    <div class="op-modal max-w-md p-6">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="font-display text-[18px] font-semibold">Register CodeCommit Repo</h3>
+        <button type="button" data-close-modal="ccRepoModal" class="w-8 h-8 rounded-lg bg-background border border-border cursor-pointer">✕</button>
+      </div>
+      <form id="ccRepoForm" class="space-y-3">
+        <input id="rpName" required placeholder="Repo Name (e.g. xenon-orders-api)" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px] font-mono-tech" />
+        <input id="rpPipeline" placeholder="Linked AWS CodePipeline Name" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px] font-mono-tech" />
+        <input id="rpBranches" value="main, uat, dev" placeholder="Branches (comma-separated)" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px] font-mono-tech" />
+        <input id="rpEnv" value="UAT" placeholder="Environment (DEV / UAT / PROD)" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px]" />
+        <input id="rpDesc" placeholder="Short description" class="w-full bg-background border border-border rounded-lg px-3 py-2 text-[13px]" />
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" data-close-modal="ccRepoModal" class="px-4 py-2 rounded-lg bg-surface border border-border text-[13px] cursor-pointer">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-primary text-on-primary text-[13px] font-semibold cursor-pointer">Save Repo</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="js/config.js"></script>
+  <script type="module" src="js/codecommit.js"></script>
+</body>
+</html>

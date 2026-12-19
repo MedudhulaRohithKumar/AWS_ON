@@ -501,7 +501,7 @@ class OpsPulseApiTestSuite(unittest.TestCase):
         owner_tok = self._login("owner", "owner123")
         code, _, cat = self.req("GET", "/api/owner/permissions-catalog", token=owner_tok)
         self.assertEqual(code, 200)
-        self.assertEqual(len(cat["catalog"]), 16)
+        self.assertEqual(len(cat["catalog"]), 19)
 
         code, _, ov = self.req("GET", "/api/owner/overview", token=owner_tok)
         self.assertEqual(code, 200)
@@ -736,8 +736,8 @@ class OpsPulseApiTestSuite(unittest.TestCase):
 
         code, _, arch = self.req("GET", "/api/metrics/architecture", token=tok)
         self.assertEqual(code, 200)
-        self.assertEqual(arch["lambda_count"], 8)
-        self.assertEqual(len(arch["functions"]), 8)
+        self.assertEqual(arch["lambda_count"], 10)
+        self.assertEqual(len(arch["functions"]), 10)
 
         code, _, pub_cost = self.req("GET", "/api/public/cost-estimate?users=30&deploys_per_month=600&log_gb=2.0")
         self.assertEqual(code, 200)

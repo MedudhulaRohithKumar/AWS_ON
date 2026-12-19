@@ -417,3 +417,89 @@ async def owner_rotate_logs_now(
         "ip_address": extract_client_ip(request),
     })
     return res
+
+
+# ─── Super Admin / Owner-Only Mail Configuration ─────────────────────────────
+
+from pydantic import BaseModel as _BaseModel
+from typing import Dict as _Dict, List as _List
+from services.mail_service import (
+    get_mail_config,
+    list_mail_logs,
+    save_mail_config,
+    send_notification_email,
+)
+
+
+class MailConfigRequest(_BaseModel):
+    enabled: Optional[bool] = None
+    provider: Optional[str] = None
+    sender_email: Optional[str] = None
+    reply_to: Optional[str] = None
+    smtp_host: Optional[str] = None
+    smtp_port: Optional[int] = None
+    smtp_use_tls: Optional[bool] = None
+    smtp_user: Optional[str] = None
+    smtp_password: Optional[str] = None
+    recipients: Optional[_List[str]] = None
+    team_emails: Optional[_Dict[str, _List[str]]] = None
+    events: Optional[_Dict[str, bool]] = None
+
+
+class TestMailRequest(_BaseModel):
+    subject: str = "[Xenon] Super Admin Mail Configuration Test"
+    recipient: Optional[str] = None
+
+
+@router.get("/mail-config")
+async def owner_get_mail_config(current_user: dict = Depends(require_owner)):
+    return {
+        "config": get_mail_config(mask_secrets=True),
+        "recent_logs": list_mail_logs(limit=25),
+    }
+
+
+@router.put("/mail-config")
+async def owner_update_mail_config(
+    body: MailConfigRequest,
+    request: Request,
+    current_user: dict = Depends(require_owner),
+):
+    updated = save_mail_config(body.model_dump(exclude_none=True), updated_by=current_user["username"])
+    log_activity({
+        "id": str(uuid.uuid4()),
+        "user_id": current_user["id"],
+        "username": current_user["username"],
+        "action": "OWNER_UPDATE_MAIL_CONFIG",
+        "resource_id": "mail-config",
+        "resource_type": "OWNER_PORTAL",
+        "details": f"Updated portal mail config (provider={updated.get('provider')}, recipients={len(updated.get('recipients', []))})",
+        "timestamp": _now_str(),
+        "ip_address": extract_client_ip(request),
+    })
+    return {"config": updated}
+
+
+@router.post("/mail-config/test")
+async def owner_test_mail_config(
+    body: TestMailRequest,
+    current_user: dict = Depends(require_owner),
+):
+    extras = [body.recipient.strip()] if body.recipient and body.recipient.strip() else None
+    res = send_notification_email(
+        "build_completed",
+        body.subject,
+        f"This is a test notification triggered from the Xenon Owner Portal by {current_user['username']} at {_now_str()}.\n\nIf you received this, portal mail alerts for CodeCommit approvals, DB gates, and builds are configured properly.",
+        extra_recipients=extras,
+        force=True,
+    )
+    return res
+
+
+@router.get("/mail-logs")
+async def owner_get_mail_logs(
+    limit: int = Query(default=40, ge=1, le=200),
+    current_user: dict = Depends(require_owner),
+):
+    return {"logs": list_mail_logs(limit=limit)}
+

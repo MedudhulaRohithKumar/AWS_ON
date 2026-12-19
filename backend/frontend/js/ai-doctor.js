@@ -141,8 +141,8 @@ function renderWorkbench() {
 
   document.getElementById("aiRollbackPrBtn").textContent = `Rollback ${inc.pr_ref || "PR #892"}`;
   document.getElementById("aiCreateJiraBtn").textContent = inc.jira_key
-    ? `Jira Linked (${inc.jira_key})`
-    : "Create Jira (OPS-435)";
+    ? `Ticket Linked (${inc.jira_key})`
+    : "Create Build Ticket";
 
   const thread = document.getElementById("aiChatThread");
   const history = inc.chat_history || [];
@@ -214,9 +214,9 @@ document.getElementById("aiRollbackPrBtn").addEventListener("click", async () =>
 document.getElementById("aiCreateJiraBtn").addEventListener("click", async () => {
   if (!state.selectedId) return;
   try {
-    const res = await api.post(`/api/ai-doctor/incidents/${state.selectedId}/create-jira`, {});
+    const res = await api.post(`/api/ai-doctor/incidents/${state.selectedId}/create-ticket`, {});
     const key = res.issue?.key || "OPS-435";
-    showToast(res.already_existed ? `Already linked to ${key}` : `Created Jira ticket ${key} in Workflows`, "success");
+    showToast(res.already_existed ? `Already linked to ${key}` : `Created build ticket ${key} in Workflows`, "success");
     await loadIncidents();
   } catch (err) {
     showToast(err.message, "error");

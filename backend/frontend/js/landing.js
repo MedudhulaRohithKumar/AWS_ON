@@ -191,7 +191,7 @@ document.getElementById("openLandingSearchBtn")?.addEventListener("click", () =>
           ["dashboard.html", "Overview Dashboard", "Dynamic CloudWatch & fleet savings"],
           ["servers.html", "UAT & Dev Servers", "EC2/RDS +2h TTL & Infra Registry"],
           ["pipelines.html", "Jenkins CI/CD", "SVN triggers, locks & stage logs"],
-          ["workflows.html", "Workflows / Jira", "Sprint 24-B Kanban sync"],
+          ["workflows.html", "Team Workflows", "6-team DB-gated release flow"],
           ["ai-doctor.html", "AI Log Doctor", "RCA workbench & config patches"],
           ["owner.html", "Owner Portal", "Users, RBAC, DynamoDB & AWS cost"],
         ].map(([href, title, desc]) => `

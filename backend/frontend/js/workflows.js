@@ -1,353 +1,253 @@
-import {
-  api,
-  closeModal,
-  escapeHtml,
-  getUser,
-  openModal,
-  relativeTime,
-  showToast,
-} from "./api.js";
+import { api, closeModal, escapeHtml, openModal, relativeTime, showToast } from "./api.js";
 import { initShell } from "./shell.js";
 
-const urlParams = new URLSearchParams(window.location.search);
-const state = {
-  epic: "ALL",
-  q: urlParams.get("q") || "",
-  issues: [],
-};
-
-const COLUMNS = [
-  { key: "ready", title: "READY FOR DEV" },
-  { key: "in_dev", title: "IN ACTIVE DEV" },
-  { key: "uat", title: "UAT & STAGING" },
-  { key: "done", title: "DONE / DEPLOYED" },
-];
+const state = { team: "ALL", q: new URLSearchParams(window.location.search).get("q") || "", issues: [], canApprove: false, teams: [] };
 
 await initShell({
   activePage: "workflows",
-  onSearch: (q) => {
-    state.q = q;
-    loadWorkflows();
-  },
+  onSearch: (q) => { state.q = q; loadWorkflows(); },
 });
 
 document.querySelectorAll("[data-close-modal]").forEach((btn) => {
   btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
 });
-document.querySelectorAll(".op-modal-overlay").forEach((ov) => {
-  ov.addEventListener("click", (e) => {
-    if (e.target === ov) ov.classList.remove("active");
-  });
+document.getElementById("tkRequiresDb").addEventListener("change", (e) => {
+  document.getElementById("tkDbNotesWrap").classList.toggle("hidden", !e.target.checked);
 });
+document.getElementById("wfOpenCreateBtn").addEventListener("click", () => openModal("wfCreateModal"));
+
+const TEAM_STYLE = {
+  DEV: "bg-accent/10 text-accent",
+  QA: "bg-success/10 text-success",
+  DB: "bg-amber-100 text-amber-800",
+  DEVOPS: "bg-surface-container text-text-primary",
+  AI: "bg-purple-100 text-purple-800",
+  CYBER_SECURITY: "bg-secondary/10 text-secondary",
+};
+
+const TEAM_LABEL = {
+  DEV: "Dev",
+  QA: "QA",
+  DB: "DB",
+  DEVOPS: "DevOps",
+  AI: "AI",
+  CYBER_SECURITY: "Cyber Sec",
+};
 
 async function loadWorkflows() {
-  const params = new URLSearchParams();
-  if (state.epic !== "ALL") params.set("epic", state.epic);
-  if (state.q.trim()) params.set("q", state.q.trim());
-
   try {
-    const data = await api.get(`/api/workflows?${params.toString()}`);
-    state.issues = data.issues || [];
-    renderSprintMeta(data.sprint || {}, data.summary || {});
-    renderEpics(data.epic_counts || {});
-    renderKanban(state.issues);
+    const params = new URLSearchParams();
+    if (state.team !== "ALL") params.set("team", state.team);
+    if (state.q) params.set("q", state.q);
+    const res = await api.get(`/api/workflows?${params.toString()}`);
+    state.issues = res.issues || [];
+    state.canApprove = !!res.can_approve;
+    state.teams = res.teams || [];
+
+    document.getElementById("wfCycleName").textContent = (res.sprint?.name || "RELEASE 24-B").toUpperCase();
+    document.getElementById("wfStatTotal").textContent = res.team_counts?.ALL ?? state.issues.length;
+    document.getElementById("wfStatDbGates").textContent = res.summary?.pending_db_gates ?? 0;
+    document.getElementById("wfStatMerged").textContent = res.summary?.merged_count ?? 0;
+    document.getElementById("wfStatSandboxes").textContent = res.summary?.active_uat_sandboxes ?? 0;
+
+    renderTeamFilters(res.team_counts || {});
+    renderTickets();
   } catch (err) {
-    showToast(err.message || "Failed to load workflows", "error");
+    showToast(err.message || "Failed to load team workflows", "error");
   }
 }
 
-function renderSprintMeta(sprint, summary) {
-  document.getElementById("wfSprintSub").textContent = `${(sprint.name || "SPRINT 24-B").toUpperCase()} (${sprint.days_left ?? 4} DAYS LEFT)`;
-  const syncedText = sprint.last_synced_at ? relativeTime(sprint.last_synced_at).toUpperCase() : "3S AGO";
-  document.getElementById("wfSyncStatus").textContent = `JIRA CLOUD SYNCED ${syncedText}`;
-
-  document.getElementById("wfKpiPts").innerHTML = `${sprint.completed_points ?? 34} / ${sprint.target_points ?? 48} <span class="text-[13px] text-text-secondary font-normal">pts</span>`;
-  document.getElementById("wfKpiPct").textContent = `${sprint.pct_done ?? 71}% DONE`;
-  document.getElementById("wfKpiBar").style.width = `${sprint.pct_done ?? 71}%`;
-
-  document.getElementById("wfKpiSandboxes").innerHTML = `${summary.active_uat_sandboxes ?? 6} <span class="text-[13px] text-text-secondary font-normal">Active UAT</span>`;
-  document.getElementById("wfKpiMerged").textContent = `${summary.merged_count ?? 8} Merged`;
-  document.getElementById("wfKpiCanary").textContent = `${summary.in_canary_count ?? 2} IN CANARY`;
-  const blockers = summary.ai_qa_blockers ?? 1;
-  document.getElementById("wfKpiBlockers").textContent = `${blockers} Blocked`;
-}
-
-function renderEpics(counts) {
-  const labels = {
-    "ALL": `ALL EPICS (${counts.ALL ?? 0})`,
-    "FRONTEND FLOW": `FRONTEND FLOW (${counts["FRONTEND FLOW"] ?? 0})`,
-    "CORE API": `CORE API (${counts["CORE API"] ?? 0})`,
-    "FINOPS / INFRA": `FINOPS / INFRA (${counts["FINOPS / INFRA"] ?? 0})`,
-    "AI SENTINEL": `AI SENTINEL (${counts["AI SENTINEL"] ?? 0})`,
-  };
-  document.querySelectorAll("[data-epic]").forEach((btn) => {
-    const ep = btn.dataset.epic;
-    btn.textContent = labels[ep] || ep;
-    const active = state.epic === ep;
-    btn.className = active
-      ? "px-3 py-1 rounded-full bg-primary text-on-primary font-medium cursor-pointer"
-      : "px-3 py-1 rounded-full bg-surface border border-border text-text-secondary hover:text-text-primary cursor-pointer";
+function renderTeamFilters(counts) {
+  const pills = [{ id: "ALL", label: "All Teams" }, ...state.teams];
+  const el = document.getElementById("wfTeamFilters");
+  el.innerHTML = pills.map((p) => {
+    const act = state.team === p.id;
+    return `<button type="button" data-team="${escapeHtml(p.id)}" class="px-3.5 py-1.5 rounded-full text-[12.5px] font-medium cursor-pointer transition-colors ${act ? "bg-primary text-on-primary" : "bg-surface border border-border text-text-secondary hover:text-text-primary"}">${escapeHtml(p.label)} <span class="font-mono-tech text-[11px] opacity-75">(${counts[p.id] ?? 0})</span></button>`;
+  }).join("");
+  el.querySelectorAll("[data-team]").forEach((btn) => {
+    btn.addEventListener("click", () => { state.team = btn.dataset.team; loadWorkflows(); });
   });
 }
 
-function renderCard(iss) {
-  const col = iss.status;
-  if (col === "ready") {
-    const isHigh = iss.priority.includes("HIGH");
-    const isUnassigned = !iss.assignee || iss.assignee === "Unassigned";
-    return `
-      <div draggable="true" data-issue-id="${escapeHtml(iss.id)}" class="kanban-card bg-background border border-border-subtle rounded-lg p-3 space-y-2 hover:border-outline transition-colors">
-        <div class="flex justify-between font-mono-tech text-[11px]">
-          <span class="font-semibold ${isHigh ? "text-secondary" : "text-text-secondary"}">${escapeHtml(iss.key)}</span>
-          <span class="${isHigh ? "text-secondary" : ""}">${escapeHtml(iss.priority)}</span>
-        </div>
-        <div class="text-[13px] font-medium text-text-primary">${escapeHtml(iss.title)}</div>
-        <div class="flex justify-between text-[11px] font-mono-tech text-text-muted pt-1">
-          <span>Est: ${Number(iss.points)} pts</span>
-          ${isUnassigned
-            ? `<button type="button" data-action="assign-me" data-issue-id="${escapeHtml(iss.id)}" class="text-text-primary font-medium hover:underline cursor-pointer">+ Assign</button>`
-            : `<span>${escapeHtml(iss.assignee)}</span>`}
-        </div>
-      </div>
-    `;
+function renderTickets() {
+  const host = document.getElementById("wfTicketsList");
+  if (!state.issues.length) {
+    host.innerHTML = `<div class="col-span-full bg-surface border border-border rounded-xl p-10 text-center text-[13.5px] text-text-muted">No tickets found for this team filter.</div>`;
+    return;
   }
 
-  if (col === "in_dev") {
-    const isAlert = !!iss.ai_alert;
+  host.innerHTML = state.issues.map((t) => {
+    const dbBlocked = t.requires_db_change && t.db_change_status !== "completed";
+    const tCls = TEAM_STYLE[t.team] || TEAM_STYLE.DEV;
+    const isDone = t.status === "done";
+    const commentCount = (t.comments || []).length;
     return `
-      <div draggable="true" data-issue-id="${escapeHtml(iss.id)}" class="kanban-card bg-background border ${isAlert ? "border-secondary/40" : "border-border-subtle"} rounded-lg p-3 space-y-2 hover:border-outline transition-colors">
-        <div class="flex justify-between font-mono-tech text-[11px]">
-          <span class="font-semibold ${isAlert ? "text-secondary" : "text-accent"}">${escapeHtml(iss.key)}</span>
-          <span>${escapeHtml(iss.assignee)}</span>
+      <div class="bg-surface border border-border rounded-xl p-5 flex flex-col justify-between gap-3 hover:border-outline transition-colors">
+        <div class="space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="font-mono-tech text-[12px] font-bold text-text-primary">${escapeHtml(t.key)}</span>
+              <span class="font-mono-tech text-[10px] font-semibold px-2 py-0.5 rounded ${tCls}">${escapeHtml(TEAM_LABEL[t.team] || t.team)}</span>
+              <span class="font-mono-tech text-[10px] px-2 py-0.5 rounded bg-background border border-border text-text-secondary">${escapeHtml(t.priority || "P2")}</span>
+            </div>
+            ${dbBlocked ? `<span class="font-mono-tech text-[10px] font-semibold px-2 py-0.5 rounded bg-amber-100 text-amber-800">DB GATE FIRST</span>` : (isDone ? `<span class="font-mono-tech text-[10px] font-semibold px-2 py-0.5 rounded bg-success/10 text-success">DEPLOYED</span>` : `<span class="font-mono-tech text-[10px] font-semibold px-2 py-0.5 rounded bg-accent/10 text-accent">${escapeHtml(String(t.status || "open").replace(/_/g, " ").toUpperCase())}</span>`)}
+          </div>
+          <h3 class="font-display text-[16px] font-semibold text-text-primary">${escapeHtml(t.title)}</h3>
+          <div class="font-mono-tech text-[11px] text-text-secondary truncate">
+            ${escapeHtml(t.repo_name || "xenon-payments-api")} · ${escapeHtml(t.branch || "main")} · Build: <strong class="text-text-primary">${escapeHtml(t.build_status || "NOT_STARTED")}</strong>
+          </div>
         </div>
-        <div class="text-[13px] font-medium text-text-primary">${escapeHtml(iss.title)}</div>
-        <div class="bg-surface border border-border-subtle rounded px-2 py-1 font-mono-tech text-[11px] flex justify-between items-center gap-2">
-          ${iss.linked_sandbox
-            ? `<a href="servers.html?q=${encodeURIComponent(iss.linked_sandbox)}" onclick="event.stopPropagation()" class="underline decoration-dotted hover:text-accent ${isAlert ? "text-secondary" : "text-text-primary"}" title="Open sandbox in Servers">${escapeHtml(iss.linked_sandbox)} ↗</a>`
-            : `<span class="${isAlert ? "text-secondary" : ""}">${escapeHtml(iss.branch)}</span>`}
-          <span class="${isAlert ? "text-secondary font-semibold" : "text-success"}">${escapeHtml(iss.badge_text || "ACTIVE")}</span>
+        <div class="flex items-center justify-between gap-2 pt-3 border-t border-border-subtle">
+          <span class="font-mono-tech text-[11px] text-text-muted">💬 ${commentCount} team msg${commentCount === 1 ? "" : "s"} · ${escapeHtml(t.assignee || "Unassigned")}</span>
+          <button type="button" data-open-ticket="${escapeHtml(t.key)}" class="px-3 py-1.5 bg-background hover:bg-surface-container border border-border rounded-lg text-[12px] font-semibold cursor-pointer">Open Thread &amp; Gates →</button>
         </div>
-      </div>
-    `;
-  }
-
-  if (col === "uat") {
-    const isCanary = (iss.badge_text || "").includes("CANARY");
-    return `
-      <div draggable="true" data-issue-id="${escapeHtml(iss.id)}" class="kanban-card bg-background border border-border-subtle rounded-lg p-3 space-y-2 hover:border-outline transition-colors">
-        <div class="flex justify-between font-mono-tech text-[11px]">
-          <span class="font-semibold text-text-primary">${escapeHtml(iss.key)}</span>
-          <span class="${isCanary ? "text-accent" : "text-success"}">${escapeHtml(iss.badge_text || "READY FOR QA")}</span>
-        </div>
-        <div class="text-[13px] font-medium text-text-primary">${escapeHtml(iss.title)}</div>
-        <div class="flex justify-between text-[11px] font-mono-tech text-text-muted pt-1">
-          <span>${escapeHtml(iss.branch || iss.linked_sandbox)}</span>
-          <span>${escapeHtml(iss.meta_right || iss.assignee)}</span>
-        </div>
-      </div>
-    `;
-  }
-
-  // done
-  return `
-    <div draggable="true" data-issue-id="${escapeHtml(iss.id)}" class="kanban-card bg-background border border-border-subtle rounded-lg p-3 space-y-2 hover:border-outline transition-colors">
-      <div class="flex justify-between font-mono-tech text-[11px]">
-        <span class="font-semibold text-success">${escapeHtml(iss.key)}</span>
-        <span>${escapeHtml(iss.badge_text || "PROD")}</span>
-      </div>
-      <div class="text-[13px] font-medium text-text-primary">${escapeHtml(iss.title)}</div>
-      <div class="flex justify-between text-[11px] font-mono-tech text-text-muted pt-1">
-        <span>${Number(iss.points)} pts</span>
-        <span>${escapeHtml(iss.meta_right || iss.assignee)}</span>
-      </div>
-    </div>
-  `;
-}
-
-function renderKanban(issues) {
-  const board = document.getElementById("kanbanBoard");
-  board.innerHTML = COLUMNS.map((col) => {
-    const colIssues = issues.filter((i) => i.status === col.key);
-    return `
-      <div class="kanban-col bg-surface border border-border rounded-xl p-3 space-y-3 min-h-[260px]" data-col-status="${col.key}">
-        <div class="flex items-center justify-between px-1">
-          <span class="font-mono-tech text-[11px] font-semibold uppercase text-text-primary">${col.title}</span>
-          <span class="font-mono-tech text-[11px] text-text-muted">${colIssues.length}</span>
-        </div>
-        ${colIssues.map(renderCard).join("")}
       </div>
     `;
   }).join("");
 
-  // Wire HTML5 Drag & Drop
-  board.querySelectorAll(".kanban-card").forEach((card) => {
-    card.addEventListener("dragstart", (e) => {
-      card.classList.add("dragging");
-      e.dataTransfer.setData("text/plain", card.dataset.issueId);
-    });
-    card.addEventListener("dragend", () => {
-      card.classList.remove("dragging");
-      board.querySelectorAll(".kanban-col").forEach((c) => c.classList.remove("drag-over"));
-    });
-  });
-
-  board.querySelectorAll(".kanban-col").forEach((colEl) => {
-    colEl.addEventListener("dragover", (e) => {
-      e.preventDefault();
-      colEl.classList.add("drag-over");
-    });
-    colEl.addEventListener("dragleave", () => {
-      colEl.classList.remove("drag-over");
-    });
-    colEl.addEventListener("drop", async (e) => {
-      e.preventDefault();
-      colEl.classList.remove("drag-over");
-      const issueId = e.dataTransfer.getData("text/plain");
-      const targetStatus = colEl.dataset.colStatus;
-      if (!issueId || !targetStatus) return;
-      try {
-        await api.patch(`/api/workflows/issues/${issueId}`, { status: targetStatus });
-        showToast("Moved issue across Kanban stage", "success", 2000);
-        await loadWorkflows();
-      } catch (err) {
-        showToast(err.message, "error");
-      }
-    });
+  host.querySelectorAll("[data-open-ticket]").forEach((btn) => {
+    btn.addEventListener("click", () => openTicketDetail(btn.dataset.openTicket));
   });
 }
 
-// ─── Event Listeners ───────────────────────────────────────────
+function openTicketDetail(key) {
+  const t = state.issues.find((x) => x.key === key || x.id === key);
+  if (!t) return;
+  const dbBlocked = t.requires_db_change && t.db_change_status !== "completed";
 
-document.getElementById("epicFilterBar").addEventListener("click", (e) => {
-  const btn = e.target.closest("[data-epic]");
-  if (!btn) return;
-  state.epic = btn.dataset.epic;
-  loadWorkflows();
-});
+  document.getElementById("dtKicker").textContent = `${t.key} · ${TEAM_LABEL[t.team] || t.team} · ${t.repo_name || ""} (${t.branch || "main"})`;
+  document.getElementById("dtTitle").textContent = t.title;
 
-document.getElementById("kanbanBoard").addEventListener("click", async (e) => {
-  const assignBtn = e.target.closest("[data-action='assign-me']");
-  if (assignBtn) {
-    e.stopPropagation();
-    const user = getUser();
+  const commentsHtml = (t.comments || []).map((c) => `
+    <div class="bg-background border border-border rounded-lg p-3">
+      <div class="flex items-center justify-between text-[11px] font-mono-tech mb-1">
+        <span class="inline-flex items-center gap-1.5">
+          <span class="font-semibold px-1.5 py-0.5 rounded ${TEAM_STYLE[c.team] || TEAM_STYLE.DEV}">${escapeHtml(TEAM_LABEL[c.team] || c.team)}</span>
+          <span class="font-semibold text-text-primary">@${escapeHtml(c.author)}</span>
+        </span>
+        <span class="text-text-muted">${relativeTime(c.created_at)}</span>
+      </div>
+      <div class="text-[13px] text-text-primary">${escapeHtml(c.text)}</div>
+    </div>
+  `).join("") || `<div class="text-[12.5px] text-text-muted">No team messages yet. Start the thread below.</div>`;
+
+  document.getElementById("dtBody").innerHTML = `
+    <p class="text-[13px] text-text-secondary">${escapeHtml(t.description || "")}</p>
+    <div class="bg-background border border-border rounded-xl p-4 space-y-3">
+      <div class="font-mono-tech text-[10.5px] uppercase text-text-muted font-semibold">RELEASE GATES</div>
+      <div class="flex flex-wrap items-center gap-2">
+        ${t.requires_db_change ? `
+          <span class="font-mono-tech text-[11px] font-semibold px-2.5 py-1 rounded ${dbBlocked ? "bg-amber-100 text-amber-800" : "bg-success/10 text-success"}">
+            DB Change: ${dbBlocked ? "PENDING (blocks approval)" : "COMPLETED ✓"}
+          </span>
+          ${dbBlocked ? `<button type="button" id="dtDbDoneBtn" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[12px] font-semibold cursor-pointer">Mark DB Changes Done</button>` : ""}
+        ` : `<span class="font-mono-tech text-[11px] px-2.5 py-1 rounded bg-surface border border-border text-text-secondary">No DB Change Required</span>`}
+        ${state.canApprove && t.status !== "done" ? `<button type="button" id="dtApproveBuildBtn" ${dbBlocked ? "disabled" : ""} class="px-3.5 py-1.5 ${dbBlocked ? "bg-surface-container text-text-muted cursor-not-allowed" : "bg-success hover:opacity-90 text-white cursor-pointer"} rounded-lg text-[12px] font-semibold">Accept &amp; Trigger Build</button>` : ""}
+        ${t.status === "building" ? `
+          <button type="button" id="dtBuildOkBtn" class="px-3 py-1.5 bg-primary text-on-primary rounded-lg text-[12px] font-medium cursor-pointer">Mark Build Success &amp; Email</button>
+          <button type="button" id="dtBuildFailBtn" class="px-3 py-1.5 bg-secondary text-white rounded-lg text-[12px] font-medium cursor-pointer">Mark Failed &amp; Email</button>
+        ` : ""}
+      </div>
+      ${t.db_change_notes ? `<div class="text-[12px] font-mono-tech text-amber-800">DB Note: ${escapeHtml(t.db_change_notes)}</div>` : ""}
+      <div class="text-[11.5px] font-mono-tech text-text-muted">Pipeline: <strong class="text-text-primary">${escapeHtml(t.codepipeline_name || "N/A")}</strong> · Build Status: <strong class="text-text-primary">${escapeHtml(t.build_status || "NOT_STARTED")}</strong></div>
+    </div>
+
+    <div class="space-y-2.5">
+      <div class="font-mono-tech text-[10.5px] uppercase text-text-muted font-semibold">6-TEAM COMMUNICATION THREAD</div>
+      <div class="space-y-2 max-h-56 overflow-y-auto">${commentsHtml}</div>
+      <form id="dtCommentForm" class="flex flex-col sm:flex-row gap-2 pt-2">
+        <select id="dtCommentTeam" class="bg-background border border-border rounded-lg px-2.5 py-2 text-[12.5px] font-medium">
+          <option value="DEV">Dev</option>
+          <option value="QA">QA</option>
+          <option value="DB">DB</option>
+          <option value="DEVOPS">DevOps</option>
+          <option value="AI">AI</option>
+          <option value="CYBER_SECURITY">Cyber Sec</option>
+        </select>
+        <input id="dtCommentText" required placeholder="Post an update for the other teams..." class="flex-1 bg-background border border-border rounded-lg px-3 py-2 text-[13px]" />
+        <button type="submit" class="px-4 py-2 bg-primary text-on-primary rounded-lg text-[12.5px] font-semibold cursor-pointer">Send</button>
+      </form>
+    </div>
+  `;
+
+  openModal("wfDetailModal");
+
+  document.getElementById("dtDbDoneBtn")?.addEventListener("click", async () => {
     try {
-      await api.patch(`/api/workflows/issues/${assignBtn.dataset.issueId}`, {
-        assignee: user?.display_name || user?.username || "Alex Rivers",
-      });
-      showToast("Issue assigned to you", "success");
+      await api.post(`/api/workflows/issues/${encodeURIComponent(t.key)}/db-complete`, { comment: "DB changes applied & verified." });
+      showToast("DB gate passed! Build approvers unlocked & emailed.", "success");
       await loadWorkflows();
-    } catch (err) {
-      showToast(err.message, "error");
-    }
-    return;
-  }
+      openTicketDetail(t.key);
+    } catch (err) { showToast(err.message, "error"); }
+  });
 
-  const card = e.target.closest(".kanban-card");
-  if (!card) return;
-  const iss = state.issues.find((i) => i.id === card.dataset.issueId);
-  if (!iss) return;
+  document.getElementById("dtApproveBuildBtn")?.addEventListener("click", async () => {
+    try {
+      await api.post(`/api/workflows/issues/${encodeURIComponent(t.key)}/approve-build`, { comment: "Approved! Build triggered.", team: "DEVOPS" });
+      showToast("Build triggered & configured emails notified!", "success");
+      await loadWorkflows();
+      openTicketDetail(t.key);
+    } catch (err) { showToast(err.message, "error"); }
+  });
 
-  document.getElementById("editIssueId").value = iss.id;
-  document.getElementById("issueModalKicker").textContent = iss.key;
-  document.getElementById("issueModalTitle").textContent = `Edit ${iss.key}`;
-  document.getElementById("issueTitle").value = iss.title;
-  document.getElementById("issueEpic").value = iss.epic;
-  document.getElementById("issueStatus").value = iss.status;
-  document.getElementById("issuePriority").value = iss.priority;
-  document.getElementById("issuePoints").value = iss.points;
-  document.getElementById("issueAssignee").value = iss.assignee;
-  document.getElementById("issueBranch").value = iss.branch || "";
-  document.getElementById("issueSandbox").value = iss.linked_sandbox || "";
-  document.getElementById("deleteIssueBtn").classList.remove("hidden");
-  syncIssueSandboxLink();
-  openModal("issueModal");
-});
+  document.getElementById("dtBuildOkBtn")?.addEventListener("click", async () => {
+    try {
+      await api.post(`/api/workflows/issues/${encodeURIComponent(t.key)}/build-result`, { result: "SUCCESS", summary: "Deployment succeeded and smoke tests passed." });
+      showToast("Build marked SUCCESS & mailed to all configured teams!", "success");
+      await loadWorkflows();
+      openTicketDetail(t.key);
+    } catch (err) { showToast(err.message, "error"); }
+  });
 
-function syncIssueSandboxLink() {
-  const sbLink = document.getElementById("issueOpenSandboxLink");
-  const val = (document.getElementById("issueSandbox")?.value || "").trim();
-  if (!sbLink) return;
-  if (val) {
-    sbLink.href = `servers.html?q=${encodeURIComponent(val)}`;
-    sbLink.classList.remove("hidden");
-  } else {
-    sbLink.classList.add("hidden");
-  }
+  document.getElementById("dtBuildFailBtn")?.addEventListener("click", async () => {
+    try {
+      await api.post(`/api/workflows/issues/${encodeURIComponent(t.key)}/build-result`, { result: "FAILED", summary: "Build failed — check Logs & ELK." });
+      showToast("Build marked FAILED & mailed to all configured teams.", "info");
+      await loadWorkflows();
+      openTicketDetail(t.key);
+    } catch (err) { showToast(err.message, "error"); }
+  });
+
+  document.getElementById("dtCommentForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await api.post(`/api/workflows/issues/${encodeURIComponent(t.key)}/comments`, {
+        team: document.getElementById("dtCommentTeam").value,
+        text: document.getElementById("dtCommentText").value.trim(),
+      });
+      await loadWorkflows();
+      openTicketDetail(t.key);
+    } catch (err) { showToast(err.message, "error"); }
+  });
 }
 
-document.getElementById("issueSandbox")?.addEventListener("input", syncIssueSandboxLink);
-
-document.getElementById("openCreateIssueBtn").addEventListener("click", () => {
-  document.getElementById("editIssueId").value = "";
-  document.getElementById("issueModalKicker").textContent = "JIRA CLOUD SYNC";
-  document.getElementById("issueModalTitle").textContent = "Create Sprint Issue";
-  document.getElementById("issueForm").reset();
-  document.getElementById("issueAssignee").value = "Unassigned";
-  document.getElementById("deleteIssueBtn").classList.add("hidden");
-  syncIssueSandboxLink();
-  openModal("issueModal");
-});
-
-document.getElementById("issueForm").addEventListener("submit", async (e) => {
+document.getElementById("wfCreateForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const editId = document.getElementById("editIssueId").value;
-  const payload = {
-    title: document.getElementById("issueTitle").value.trim(),
-    epic: document.getElementById("issueEpic").value,
-    status: document.getElementById("issueStatus").value,
-    priority: document.getElementById("issuePriority").value,
-    points: Number(document.getElementById("issuePoints").value || 3),
-    assignee: document.getElementById("issueAssignee").value.trim() || "Unassigned",
-    branch: document.getElementById("issueBranch").value.trim(),
-    linked_sandbox: document.getElementById("issueSandbox").value.trim(),
-  };
-
   try {
-    if (editId) {
-      await api.patch(`/api/workflows/issues/${editId}`, payload);
-      showToast("Sprint issue updated", "success");
-    } else {
-      const res = await api.post("/api/workflows/issues", payload);
-      showToast(`Created ${res.key}`, "success");
-    }
-    closeModal("issueModal");
-    await loadWorkflows();
-  } catch (err) {
-    showToast(err.message, "error");
-  }
+    await api.post("/api/workflows/issues", {
+      title: document.getElementById("tkTitle").value.trim(),
+      team: document.getElementById("tkTeam").value,
+      priority: document.getElementById("tkPriority").value,
+      repo_name: document.getElementById("tkRepo").value.trim(),
+      branch: document.getElementById("tkBranch").value.trim(),
+      codepipeline_name: document.getElementById("tkPipeline").value.trim(),
+      description: document.getElementById("tkDesc").value.trim(),
+      requires_db_change: document.getElementById("tkRequiresDb").checked,
+      db_change_notes: document.getElementById("tkDbNotes").value.trim(),
+    });
+    closeModal("wfCreateModal");
+    e.target.reset();
+    document.getElementById("tkDbNotesWrap").classList.add("hidden");
+    showToast("Build ticket created & teams notified!", "success");
+    loadWorkflows();
+  } catch (err) { showToast(err.message, "error"); }
 });
 
-document.getElementById("deleteIssueBtn").addEventListener("click", async () => {
-  const editId = document.getElementById("editIssueId").value;
-  if (!editId) return;
-  try {
-    await api.delete(`/api/workflows/issues/${editId}`);
-    closeModal("issueModal");
-    showToast("Issue deleted", "info");
-    await loadWorkflows();
-  } catch (err) {
-    showToast(err.message, "error");
-  }
-});
-
-document.getElementById("syncJiraBtn").addEventListener("click", async () => {
-  try {
-    await api.post("/api/workflows/sync", {});
-    showToast("Synchronized with Jira Cloud cleanly", "success");
-    await loadWorkflows();
-  } catch (err) {
-    showToast(err.message, "error");
-  }
-});
-
-document.getElementById("batchSandboxBtn").addEventListener("click", async () => {
+document.getElementById("wfBatchSandboxBtn").addEventListener("click", async () => {
   try {
     const res = await api.post("/api/workflows/batch-sandbox", {});
-    showToast(res.message || "Sprint sandboxes verified", "success");
-    await loadWorkflows();
-  } catch (err) {
-    showToast(err.message, "error");
-  }
+    showToast(res.message || "Linked sandboxes checked", "success");
+  } catch (err) { showToast(err.message, "error"); }
 });
 
 loadWorkflows();

@@ -273,3 +273,140 @@ async def export_logs(
         media_type="text/plain",
         headers={"Content-Disposition": 'attachment; filename="xenon-logs.log"'},
     )
+
+
+# ─── Application-wise ELK Redirect URLs (DynamoDB) ───────────────────────────
+
+from pydantic import BaseModel as _BaseModel, Field as _Field
+from services.dynamo_service import delete_item as _ddb_delete, put_item as _ddb_put, query_pk as _ddb_query
+
+DEFAULT_ELK_LINKS = [
+    {
+        "id": "elk-payments-uat",
+        "app_name": "Payments API",
+        "environment": "UAT",
+        "elk_url": "https://elk.xenon.internal/app/discover#/?_a=(index:'xenon-payments-uat-*')",
+        "index_pattern": "xenon-payments-uat-*",
+        "description": "Checkout, Redis pool & payment gateway logs in Kibana",
+    },
+    {
+        "id": "elk-web-dev",
+        "app_name": "Web Storefront",
+        "environment": "DEV",
+        "elk_url": "https://elk.xenon.internal/app/discover#/?_a=(index:'xenon-web-dev-*')",
+        "index_pattern": "xenon-web-dev-*",
+        "description": "Frontend SSR, API proxy & browser error traces",
+    },
+    {
+        "id": "elk-auth-prod",
+        "app_name": "Auth Gateway",
+        "environment": "PROD",
+        "elk_url": "https://elk.xenon.internal/app/discover#/?_a=(index:'xenon-auth-prod-*')",
+        "index_pattern": "xenon-auth-prod-*",
+        "description": "Token validation, WAF edge rejects & SSO login audit stream",
+    },
+]
+
+
+class ElkLinkRequest(_BaseModel):
+    app_name: str = _Field(..., min_length=2, max_length=120)
+    environment: str = "UAT"
+    elk_url: str = _Field(..., min_length=8, max_length=1000)
+    index_pattern: str = ""
+    description: str = ""
+
+
+def _validate_elk_url(url: str) -> str:
+    clean = (url or "").strip()
+    if not clean.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="ELK URL must start with http:// or https://")
+    return clean
+
+
+def _load_elk_links() -> List[Dict]:
+    rows = _ddb_query("ELK_LINKS", sk_prefix="APP#") or []
+    cleaned = [
+        {k: v for k, v in r.items() if k not in ("PK", "SK", "GSI1PK", "GSI1SK", "ttl")}
+        for r in rows
+    ]
+    if not cleaned:
+        for item in DEFAULT_ELK_LINKS:
+            seeded = {**item, "created_at": _now_str(), "created_by": "system"}
+            _ddb_put("ELK_LINKS", f"APP#{item['id']}", seeded)
+            cleaned.append(seeded)
+    cleaned.sort(key=lambda x: (x.get("app_name", "").lower(), x.get("environment", "").lower()))
+    return cleaned
+
+
+@router.get("/elk-links")
+async def list_elk_links(current_user: dict = Depends(require_permission("logs.view"))):
+    return {"links": _load_elk_links()}
+
+
+@router.post("/elk-links")
+async def create_elk_link(
+    body: ElkLinkRequest,
+    request: Request,
+    current_user: dict = Depends(require_permission("logs.view")),
+):
+    url = _validate_elk_url(body.elk_url)
+    link_id = f"elk-{uuid.uuid4().hex[:8]}"
+    item = {
+        "id": link_id,
+        "app_name": body.app_name.strip(),
+        "environment": body.environment.strip().upper(),
+        "elk_url": url,
+        "index_pattern": body.index_pattern.strip() or f"xenon-{body.app_name.strip().lower().replace(' ', '-')}-*",
+        "description": body.description.strip(),
+        "created_at": _now_str(),
+        "created_by": current_user["username"],
+    }
+    _ddb_put("ELK_LINKS", f"APP#{link_id}", item)
+    log_activity({
+        "id": str(uuid.uuid4()),
+        "user_id": current_user["id"],
+        "username": current_user["username"],
+        "action": "ADD_ELK_LINK",
+        "resource_id": link_id,
+        "resource_type": "LOGS",
+        "details": f"Added ELK link for {item['app_name']} ({item['environment']})",
+        "timestamp": _now_str(),
+        "ip_address": request.client.host if request.client else "unknown",
+    })
+    return item
+
+
+@router.put("/elk-links/{link_id}")
+async def update_elk_link(
+    link_id: str,
+    body: ElkLinkRequest,
+    current_user: dict = Depends(require_permission("logs.view")),
+):
+    existing = _load_elk_links()
+    target = next((x for x in existing if x["id"] == link_id), None)
+    if not target:
+        raise HTTPException(status_code=404, detail="ELK link not found")
+    url = _validate_elk_url(body.elk_url)
+    target.update({
+        "app_name": body.app_name.strip(),
+        "environment": body.environment.strip().upper(),
+        "elk_url": url,
+        "index_pattern": body.index_pattern.strip(),
+        "description": body.description.strip(),
+        "updated_at": _now_str(),
+        "updated_by": current_user["username"],
+    })
+    _ddb_put("ELK_LINKS", f"APP#{link_id}", target)
+    return target
+
+
+@router.delete("/elk-links/{link_id}")
+async def delete_elk_link(
+    link_id: str,
+    current_user: dict = Depends(require_permission("logs.view")),
+):
+    ok = _ddb_delete("ELK_LINKS", f"APP#{link_id}")
+    if not ok:
+        raise HTTPException(status_code=404, detail="ELK link not found")
+    return {"deleted": True, "id": link_id}
+
