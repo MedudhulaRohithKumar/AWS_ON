@@ -64,7 +64,7 @@ _BOTO_CFG = (
 )
 
 AWS_REGION = os.environ.get("AWS_REGION", "ap-south-1")
-DYNAMODB_TABLE_NAME = os.environ.get("DYNAMODB_TABLE_NAME", "XenonData")
+DYNAMODB_TABLE_NAME = os.environ.get("DYNAMODB_TABLE_NAME", "xenon-production")
 S3_ARCHIVE_BUCKET = os.environ.get("S3_ARCHIVE_BUCKET", "") or os.environ.get("BUCKET_NAME", "")
 
 FREE_TIER_STORAGE_GB = 25.0

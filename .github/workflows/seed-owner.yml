@@ -47,7 +47,7 @@ jobs:
 
       - name: Create Owner account in existing DynamoDB table
         env:
-          DYNAMODB_TABLE_NAME: ${{ vars.DYNAMODB_TABLE_NAME || 'XenonData' }}
+          DYNAMODB_TABLE_NAME: ${{ vars.DYNAMODB_TABLE_NAME || 'xenon-production' }}
           AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
           OWNER_INITIAL_PASSWORD: ${{ secrets.OWNER_INITIAL_PASSWORD }}
           INPUT_USERNAME: ${{ github.event.inputs.username }}

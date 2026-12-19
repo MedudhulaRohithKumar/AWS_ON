@@ -38,7 +38,7 @@ env:
   AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
   STACK_NAME: ${{ vars.STACK_NAME || 'xenon' }}
   ECR_REPO: xenon-backend
-  DYNAMODB_TABLE_NAME: ${{ vars.DYNAMODB_TABLE_NAME || 'XenonData' }}
+  DYNAMODB_TABLE_NAME: ${{ vars.DYNAMODB_TABLE_NAME || 'xenon-production' }}
 
 jobs:
   test:

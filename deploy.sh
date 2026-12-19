@@ -22,7 +22,7 @@ aws ecr get-login-password --region "$REGION" | docker login --username AWS --pa
 docker build --platform linux/amd64 --provenance=false -t "$ECR/$REPO:$TAG" backend
 docker push "$ECR/$REPO:$TAG"
 
-EXISTING_TABLE="${DYNAMODB_TABLE_NAME:-XenonData}"
+EXISTING_TABLE="${DYNAMODB_TABLE_NAME:-xenon-production}"
 CREATE_TABLE="${CREATE_DYNAMODB_TABLE:-false}"
 
 sam deploy --template-file infra/template.yaml --stack-name "$STACK" --region "$REGION" \

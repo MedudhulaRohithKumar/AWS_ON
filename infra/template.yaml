@@ -11,7 +11,7 @@ Parameters:
     Description: ECR container image URI built from backend/Dockerfile
   ExistingDynamoTableName:
     Type: String
-    Default: XenonData
+    Default: xenon-production
     Description: Name of your EXISTING AWS DynamoDB table (used by all Lambdas)
   CreateDynamoTable:
     Type: String

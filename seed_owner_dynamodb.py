@@ -109,7 +109,7 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Print item JSON without writing to DynamoDB")
     args = parser.parse_args()
 
-    table_name = args.table.strip() or input("Existing DynamoDB table name [XenonData]: ").strip() or "XenonData"
+    table_name = args.table.strip() or input("Existing DynamoDB table name [xenon-production]: ").strip() or "xenon-production"
     region = args.region.strip() or "ap-south-1"
     username = args.username.strip() or input("Owner username [owner]: ").strip() or "owner"
     display_name = args.display_name.strip() or input(f"Display name [{username}]: ").strip() or username
