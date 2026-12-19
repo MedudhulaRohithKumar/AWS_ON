@@ -39,7 +39,7 @@
       }
     };
   </script>
-  <link rel="stylesheet" href="css/xenon.css" />
+  <link rel="stylesheet" href="css/xenon.css?v=3" />
   <style>
     .xn-hero-grid {
       background-image: linear-gradient(to right, rgba(39,39,39,0.045) 1px, transparent 1px),
@@ -63,6 +63,7 @@
     .xn-marquee-track { display: flex; width: max-content; animation: xnMarquee 26s linear infinite; }
     .xn-marquee-track:hover { animation-play-state: paused; }
   </style>
+  <script src="js/theme.js?v=3"></script>
 </head>
 <body class="bg-background text-text-primary antialiased min-h-screen flex flex-col">
 
@@ -195,7 +196,7 @@
   </section>
 
   <!-- Marquee Vibe Strip -->
-  <div class="bg-primary text-on-primary py-3 overflow-hidden border-b border-border">
+  <div class="xn-keep-dark bg-primary text-on-primary py-3 overflow-hidden border-b border-border">
     <div class="xn-marquee-track font-mono-tech text-[12px] tracking-wider uppercase gap-10">
       <span>⚡ Zero Console Access for Devs</span>
       <span>🛡️ WAF Allowed · Blocked · CAPTCHA · Challenges</span>
@@ -320,7 +321,7 @@
 
   <!-- Free Tier & Owner Security Strip -->
   <section id="cost" class="max-w-7xl mx-auto px-6 py-20">
-    <div class="bg-primary text-on-primary rounded-3xl p-8 sm:p-12 flex flex-col lg:flex-row lg:items-center justify-between gap-8">
+    <div class="xn-keep-dark bg-primary text-on-primary rounded-3xl p-8 sm:p-12 flex flex-col lg:flex-row lg:items-center justify-between gap-8">
       <div class="space-y-3 max-w-2xl">
         <div class="font-mono-tech text-[11px] uppercase tracking-wider text-white/60">SERVERLESS · BUDGET-PROOF</div>
         <h2 class="font-display text-[30px] sm:text-[36px] font-bold tracking-tight">Runs on AWS Lambda + DynamoDB 25 GB Free Tier.</h2>

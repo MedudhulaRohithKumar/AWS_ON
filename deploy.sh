@@ -22,13 +22,21 @@ aws ecr get-login-password --region "$REGION" | docker login --username AWS --pa
 docker build --platform linux/amd64 --provenance=false -t "$ECR/$REPO:$TAG" backend
 docker push "$ECR/$REPO:$TAG"
 
+EXISTING_TABLE="${DYNAMODB_TABLE_NAME:-XenonData}"
+CREATE_TABLE="${CREATE_DYNAMODB_TABLE:-false}"
+
 sam deploy --template-file infra/template.yaml --stack-name "$STACK" --region "$REGION" \
   --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset \
   --image-repository "$ECR/$REPO" \
-  --parameter-overrides ImageUri="$ECR/$REPO:$TAG" JwtSecret="$JWT_SECRET" \
+  --parameter-overrides ImageUri="$ECR/$REPO:$TAG" \
+    ExistingDynamoTableName="$EXISTING_TABLE" \
+    CreateDynamoTable="$CREATE_TABLE" \
+    JwtSecret="$JWT_SECRET" \
     PipelineCheckinSecret="$PIPELINE_CHECKIN_SECRET" \
+    CorsOrigin="${CORS_ORIGIN:-*}" \
     JenkinsUrl="${JENKINS_URL:-}" JenkinsUser="${JENKINS_USER:-}" JenkinsApiToken="${JENKINS_API_TOKEN:-}"
 
 aws cloudformation describe-stacks --stack-name "$STACK" --region "$REGION" \
   --query "Stacks[0].Outputs" --output table
+echo "Active DynamoDB table: $EXISTING_TABLE (CreateDynamoTable=$CREATE_TABLE)"
 echo "Save these secrets: JWT_SECRET=$JWT_SECRET PIPELINE_CHECKIN_SECRET=$PIPELINE_CHECKIN_SECRET"

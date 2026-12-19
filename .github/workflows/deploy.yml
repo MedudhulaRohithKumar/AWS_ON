@@ -1,12 +1,33 @@
-name: Deploy Xenon to AWS
+name: Deploy Xenon to AWS (Per-Service Selective Lambdas)
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      target_service:
+        description: "Service to deploy (auto = only changed, infra = full SAM stack, or pick one Lambda)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - infra
+          - all
+          - auth-owner
+          - servers
+          - pipelines
+          - workflows
+          - traffic
+          - codecommit
+          - ai-doctor
+          - logs
+          - metrics-cost
+          - settings
+          - frontend
 
 permissions:
-  id-token: write   # for AWS OIDC login (no long-lived keys)
+  id-token: write   # AWS OIDC login (zero long-lived access keys)
   contents: read
 
 concurrency:
@@ -15,7 +36,9 @@ concurrency:
 
 env:
   AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
-  STACK_NAME: xenon
+  STACK_NAME: ${{ vars.STACK_NAME || 'xenon' }}
+  ECR_REPO: xenon-backend
+  DYNAMODB_TABLE_NAME: ${{ vars.DYNAMODB_TABLE_NAME || 'XenonData' }}
 
 jobs:
   test:
@@ -26,10 +49,115 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r backend/requirements.txt
-      - run: python -m unittest backend/tests/test_api.py -v
+      - run: python -m unittest backend/tests/test_api.py backend/tests/test_new_features.py -v
+
+  detect-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      deploy_infra: ${{ steps.filter.outputs.deploy_infra }}
+      targets: ${{ steps.filter.outputs.targets }}
+      has_changes: ${{ steps.filter.outputs.has_changes }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          MODE="${{ github.event.inputs.target_service || 'auto' }}"
+          ALL_FNS="xenon-auth-owner-fn xenon-servers-fn xenon-pipelines-fn xenon-workflows-fn xenon-traffic-fn xenon-codecommit-fn xenon-ai-doctor-fn xenon-logs-fn xenon-metrics-cost-fn xenon-settings-fn xenon-frontend-fn"
+
+          if [[ "$MODE" == "infra" ]]; then
+            echo "deploy_infra=true" >> "$GITHUB_OUTPUT"
+            echo "targets=" >> "$GITHUB_OUTPUT"
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "$MODE" == "all" ]]; then
+            echo "deploy_infra=false" >> "$GITHUB_OUTPUT"
+            echo "targets=$ALL_FNS" >> "$GITHUB_OUTPUT"
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "$MODE" != "auto" ]]; then
+            echo "deploy_infra=false" >> "$GITHUB_OUTPUT"
+            echo "targets=xenon-${MODE}-fn" >> "$GITHUB_OUTPUT"
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Auto-detect exact changed files
+          BEFORE="${{ github.event.before }}"
+          if [[ -z "$BEFORE" || "$BEFORE" == "0000000000000000000000000000000000000000" ]]; then
+            echo "Initial push detected -> deploying infra stack once (reusing existing DynamoDB table)."
+            echo "deploy_infra=true" >> "$GITHUB_OUTPUT"
+            echo "targets=" >> "$GITHUB_OUTPUT"
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED=$(git diff --name-only "$BEFORE" "${{ github.sha }}" || git diff --name-only HEAD~1 HEAD)
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          DEPLOY_INFRA="false"
+          SHARED="false"
+          declare -A FNS
+
+          while IFS= read -r f; do
+            [[ -z "$f" ]] && continue
+            case "$f" in
+              infra/template.yaml)
+                DEPLOY_INFRA="true" ;;
+              backend/requirements.txt|backend/Dockerfile|backend/middleware/*|backend/models/*|backend/services/dynamo_service.py|backend/services/s3_service.py|backend/services/seed_data.py|backend/lambdas/factory.py)
+                SHARED="true" ;;
+              backend/lambdas/auth_owner_lambda.py|backend/routers/auth.py|backend/routers/owner.py|backend/routers/admin.py|backend/services/auth_service.py|backend/services/mail_service.py)
+                FNS[xenon-auth-owner-fn]=1 ;;
+              backend/lambdas/servers_lambda.py|backend/routers/servers.py|backend/routers/extensions.py|backend/services/aws_service.py|backend/services/scheduler_service.py)
+                FNS[xenon-servers-fn]=1 ;;
+              backend/lambdas/pipelines_lambda.py|backend/routers/pipelines.py|backend/services/jenkins_service.py)
+                FNS[xenon-pipelines-fn]=1 ;;
+              backend/lambdas/workflows_lambda.py|backend/routers/workflows.py)
+                FNS[xenon-workflows-fn]=1 ;;
+              backend/lambdas/traffic_lambda.py|backend/routers/traffic.py|backend/services/aws_traffic_service.py)
+                FNS[xenon-traffic-fn]=1 ;;
+              backend/lambdas/codecommit_lambda.py|backend/routers/codecommit.py|backend/services/codecommit_service.py)
+                FNS[xenon-codecommit-fn]=1 ;;
+              backend/lambdas/ai_doctor_lambda.py|backend/routers/ai_doctor.py)
+                FNS[xenon-ai-doctor-fn]=1 ;;
+              backend/lambdas/logs_lambda.py|backend/routers/logs.py)
+                FNS[xenon-logs-fn]=1 ;;
+              backend/lambdas/metrics_cost_lambda.py|backend/routers/metrics.py|backend/services/aws_metrics_service.py)
+                FNS[xenon-metrics-cost-fn]=1 ;;
+              backend/lambdas/settings_lambda.py|backend/routers/settings.py)
+                FNS[xenon-settings-fn]=1 ;;
+              backend/frontend/*|backend/main.py)
+                FNS[xenon-frontend-fn]=1 ;;
+            esac
+          done <<< "$CHANGED"
+
+          if [[ "$SHARED" == "true" ]]; then
+            TARGETS="$ALL_FNS"
+          else
+            TARGETS="${!FNS[*]}"
+          fi
+
+          if [[ "$DEPLOY_INFRA" == "true" || -n "$TARGETS" ]]; then
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "deploy_infra=$DEPLOY_INFRA" >> "$GITHUB_OUTPUT"
+          echo "targets=$TARGETS" >> "$GITHUB_OUTPUT"
+          echo "Selected deploy_infra=$DEPLOY_INFRA | targets='$TARGETS'"
 
   deploy:
-    needs: test
+    needs: [test, detect-changes]
+    if: needs.detect-changes.outputs.has_changes == 'true'
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -41,10 +169,35 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - uses: aws-actions/setup-sam@v2
+        if: needs.detect-changes.outputs.deploy_infra == 'true'
         with:
           use-installer: true
 
-      - name: Deploy (build image → ECR → SAM)
+      - name: Build & Push Single Container Image to ECR
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+          ECR="$ACCOUNT.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          TAG="${GITHUB_SHA::12}"
+          IMAGE_URI="$ECR/$ECR_REPO:$TAG"
+
+          aws ecr describe-repositories --repository-names "$ECR_REPO" --region "$AWS_REGION" >/dev/null 2>&1 \
+            || aws ecr create-repository --repository-name "$ECR_REPO" --region "$AWS_REGION" >/dev/null
+          # Keep only 3 images so ECR storage stays free-tier friendly
+          aws ecr put-lifecycle-policy --repository-name "$ECR_REPO" --region "$AWS_REGION" --lifecycle-policy-text \
+            '{"rules":[{"rulePriority":1,"selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":3},"action":{"type":"expire"}}]}' >/dev/null
+
+          aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ECR"
+          docker build --platform linux/amd64 --provenance=false -t "$IMAGE_URI" backend
+          docker push "$IMAGE_URI"
+
+          echo "ecr_repo_uri=$ECR/$ECR_REPO" >> "$GITHUB_OUTPUT"
+          echo "image_uri=$IMAGE_URI" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy Full Stack (SAM — Reuses EXISTING DynamoDB Table)
+        if: needs.detect-changes.outputs.deploy_infra == 'true'
         env:
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
           PIPELINE_CHECKIN_SECRET: ${{ secrets.PIPELINE_CHECKIN_SECRET }}
@@ -52,6 +205,43 @@ jobs:
           JENKINS_USER: ${{ secrets.JENKINS_USER }}
           JENKINS_API_TOKEN: ${{ secrets.JENKINS_API_TOKEN }}
         run: |
+          set -euo pipefail
           test -n "$JWT_SECRET" || { echo "::error::Set JWT_SECRET repo secret"; exit 1; }
           test -n "$PIPELINE_CHECKIN_SECRET" || { echo "::error::Set PIPELINE_CHECKIN_SECRET repo secret"; exit 1; }
-          bash deploy.sh | grep -v "Save these secrets"
+          sam deploy \
+            --template-file infra/template.yaml \
+            --stack-name "$STACK_NAME" \
+            --region "$AWS_REGION" \
+            --capabilities CAPABILITY_IAM \
+            --no-fail-on-empty-changeset \
+            --image-repository "${{ steps.build.outputs.ecr_repo_uri }}" \
+            --parameter-overrides \
+              ImageUri="${{ steps.build.outputs.image_uri }}" \
+              ExistingDynamoTableName="$DYNAMODB_TABLE_NAME" \
+              CreateDynamoTable="false" \
+              JwtSecret="$JWT_SECRET" \
+              PipelineCheckinSecret="$PIPELINE_CHECKIN_SECRET" \
+              CorsOrigin="${{ vars.CORS_ORIGIN || '*' }}" \
+              JenkinsUrl="${JENKINS_URL:-}" \
+              JenkinsUser="${JENKINS_USER:-}" \
+              JenkinsApiToken="${JENKINS_API_TOKEN:-}"
+          aws cloudformation describe-stacks --stack-name "$STACK_NAME" --region "$AWS_REGION" \
+            --query "Stacks[0].Outputs" --output table
+
+      - name: Selectively Update ONLY Changed Lambda Function(s)
+        if: needs.detect-changes.outputs.deploy_infra != 'true' && needs.detect-changes.outputs.targets != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMAGE_URI="${{ steps.build.outputs.image_uri }}"
+          for FN in ${{ needs.detect-changes.outputs.targets }}; do
+            echo ">>> Updating ONLY Lambda: $FN -> $IMAGE_URI"
+            aws lambda update-function-code \
+              --function-name "$FN" \
+              --image-uri "$IMAGE_URI" \
+              --region "$AWS_REGION" \
+              --query '{FunctionName:FunctionName,LastModified:LastModified,CodeSize:CodeSize}' \
+              --output table
+            aws lambda wait function-updated --function-name "$FN" --region "$AWS_REGION"
+          done
+          echo "Done! Unchanged Lambda functions were NOT touched."

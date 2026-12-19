@@ -1,13 +1,23 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  Xenon Multi-Lambda Serverless Platform — 8 Dedicated Microservice Lambdas behind
-  HTTP API Gateway + AWS DynamoDB 25 GB Free Tier Single-Table + Saturday IST Rotation.
+  Xenon Multi-Lambda Serverless Platform — 10 Dedicated Microservice Lambdas +
+  Frontend Lambda behind HTTP API Gateway using an EXISTING AWS DynamoDB Table
+  (25 GB Free Tier friendly) + Saturday IST Rotation.
 
 Parameters:
   ImageUri:
     Type: String
     Description: ECR container image URI built from backend/Dockerfile
+  ExistingDynamoTableName:
+    Type: String
+    Default: XenonData
+    Description: Name of your EXISTING AWS DynamoDB table (used by all Lambdas)
+  CreateDynamoTable:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Set to "false" (default) to use your existing DynamoDB table
   JwtSecret:
     Type: String
     NoEcho: true
@@ -16,7 +26,7 @@ Parameters:
     NoEcho: true
   CorsOrigin:
     Type: String
-    Default: https://builds-uat.shrituljabhavani.org
+    Default: "*"
   SenderEmail:
     Type: String
     Default: noreply@xenon.io
@@ -47,6 +57,9 @@ Parameters:
     Type: String
     Default: ""
 
+Conditions:
+  ShouldCreateTable: !Equals [!Ref CreateDynamoTable, "true"]
+
 Globals:
   Function:
     PackageType: Image
@@ -55,7 +68,7 @@ Globals:
     Environment:
       Variables:
         STORAGE_MODE: dynamodb
-        DYNAMODB_TABLE_NAME: !Ref XenonDataTable
+        DYNAMODB_TABLE_NAME: !If [ShouldCreateTable, !Ref XenonDataTable, !Ref ExistingDynamoTableName]
         JWT_SECRET: !Ref JwtSecret
         PIPELINE_CHECKIN_SECRET: !Ref PipelineCheckinSecret
         ALLOWED_ORIGINS: !Ref CorsOrigin
@@ -72,11 +85,12 @@ Globals:
         AWS_LIVE_MODE: "true"
 
 Resources:
-  # ─── DynamoDB Table (Strictly Configured for 25 GB / 25 RCU / 25 WCU Free Tier) ─
+  # ─── Optional DynamoDB Table (SKIPPED by default when using existing table) ─
   XenonDataTable:
     Type: AWS::DynamoDB::Table
+    Condition: ShouldCreateTable
     Properties:
-      TableName: XenonData
+      TableName: !Ref ExistingDynamoTableName
       BillingMode: PROVISIONED
       ProvisionedThroughput:
         ReadCapacityUnits: 15
@@ -143,7 +157,7 @@ Resources:
         Command: ["lambdas.auth_owner_lambda.lambda_handler"]
       Policies:
         - DynamoDBCrudPolicy:
-            TableName: !Ref XenonDataTable
+            TableName: !If [ShouldCreateTable, !Ref XenonDataTable, !Ref ExistingDynamoTableName]
       Events:
         AuthProxy:
           Type: HttpApi
@@ -179,7 +193,7 @@ Resources:
         Command: ["lambdas.servers_lambda.lambda_handler"]
       Policies:
         - DynamoDBCrudPolicy:
-            TableName: !Ref XenonDataTable
+            TableName: !If [ShouldCreateTable, !Ref XenonDataTable, !Ref ExistingDynamoTableName]
         - Statement:
             - Effect: Allow
               Action:
@@ -232,7 +246,7 @@ Resources:
         Command: ["lambdas.pipelines_lambda.lambda_handler"]
       Policies:
         - DynamoDBCrudPolicy:
-            TableName: !Ref XenonDataTable
+            TableName: !If [ShouldCreateTable, !Ref XenonDataTable, !Ref ExistingDynamoTableName]
         - Statement:
             - Effect: Allow
               Action:
@@ -273,7 +287,7 @@ Resources:
         Command: ["lambdas.workflows_lambda.lambda_handler"]
       Policies:
         - DynamoDBCrudPolicy:
-            TableName: !Ref XenonDataTable
+            TableName: !If [ShouldCreateTable, !Ref XenonDataTable, !Ref ExistingDynamoTableName]
       Events:
         WorkflowsRoot:
           Type: HttpApi
@@ -299,7 +313,7 @@ Resources:
         Command: ["lambdas.ai_doctor_lambda.lambda_handler"]
       Policies:
         - DynamoDBCrudPolicy:
-            TableName: !Ref XenonDataTable
+            TableName: !If [ShouldCreateTable, !Ref XenonDataTable, !Ref ExistingDynamoTableName]
       Events:
         AiDoctorProxy:
           Type: HttpApi
@@ -317,7 +331,7 @@ Resources:
         Command: ["lambdas.logs_lambda.lambda_handler"]
       Policies:
         - DynamoDBCrudPolicy:
-            TableName: !Ref XenonDataTable
+            TableName: !If [ShouldCreateTable, !Ref XenonDataTable, !Ref ExistingDynamoTableName]
       Events:
         LogsRoot:
           Type: HttpApi
@@ -341,9 +355,9 @@ Resources:
         Command: ["lambdas.metrics_cost_lambda.lambda_handler"]
       Policies:
         - DynamoDBReadPolicy:
-            TableName: !Ref XenonDataTable
+            TableName: !If [ShouldCreateTable, !Ref XenonDataTable, !Ref ExistingDynamoTableName]
         - DynamoDBCrudPolicy:
-            TableName: !Ref XenonDataTable
+            TableName: !If [ShouldCreateTable, !Ref XenonDataTable, !Ref ExistingDynamoTableName]
         - Statement:
             - Effect: Allow
               Action:
@@ -369,7 +383,7 @@ Resources:
         Command: ["lambdas.settings_lambda.lambda_handler"]
       Policies:
         - DynamoDBCrudPolicy:
-            TableName: !Ref XenonDataTable
+            TableName: !If [ShouldCreateTable, !Ref XenonDataTable, !Ref ExistingDynamoTableName]
       Events:
         SettingsRoot:
           Type: HttpApi
@@ -405,7 +419,7 @@ Resources:
         Command: ["lambdas.traffic_lambda.lambda_handler"]
       Policies:
         - DynamoDBCrudPolicy:
-            TableName: !Ref XenonDataTable
+            TableName: !If [ShouldCreateTable, !Ref XenonDataTable, !Ref ExistingDynamoTableName]
         - Statement:
             - Effect: Allow
               Action:
@@ -430,7 +444,7 @@ Resources:
         Command: ["lambdas.codecommit_lambda.lambda_handler"]
       Policies:
         - DynamoDBCrudPolicy:
-            TableName: !Ref XenonDataTable
+            TableName: !If [ShouldCreateTable, !Ref XenonDataTable, !Ref ExistingDynamoTableName]
         - Statement:
             - Effect: Allow
               Action:
@@ -459,7 +473,7 @@ Resources:
         Command: ["main.lambda_handler"]
       Policies:
         - DynamoDBReadPolicy:
-            TableName: !Ref XenonDataTable
+            TableName: !If [ShouldCreateTable, !Ref XenonDataTable, !Ref ExistingDynamoTableName]
       Events:
         DefaultRoute:
           Type: HttpApi
@@ -473,5 +487,5 @@ Outputs:
     Description: Xenon API Gateway HTTP API endpoint
     Value: !Sub "https://${XenonHttpApi}.execute-api.${AWS::Region}.amazonaws.com"
   DynamoDBTableName:
-    Description: Single-table DynamoDB persistence (25 GB Free Tier + TTL)
-    Value: !Ref XenonDataTable
+    Description: Active DynamoDB table used by all Lambdas (existing or created)
+    Value: !If [ShouldCreateTable, !Ref XenonDataTable, !Ref ExistingDynamoTableName]
